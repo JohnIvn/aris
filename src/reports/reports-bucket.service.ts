@@ -7,6 +7,8 @@ import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
 
 const AR_FORMAT_BUCKET = process.env.SUPABASE_AR_FORMAT_BUCKET ?? 'ar_format';
 const AR_FORMAT_MAIN_FILE_KEY = 'ar_format_main_file';
+const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 @Injectable()
 export class ReportsBucketService {
@@ -54,6 +56,19 @@ export class ReportsBucketService {
         `Unable to create AR Format bucket: ${createError.message}`,
       );
     }
+  }
+
+  private async designateMain(userId: string, name: string) {
+    await this.db.query(
+      `INSERT INTO system_settings
+             (setting_key, setting_value, data_type, category, description, updated_by)
+           VALUES ($3, $1, 'string', 'system', 'The AR Format file downloaded by clients', $2)
+           ON CONFLICT (setting_key) DO UPDATE
+             SET setting_value = EXCLUDED.setting_value,
+                 updated_by = EXCLUDED.updated_by,
+                 updated_at = NOW()`,
+      [name, userId, AR_FORMAT_MAIN_FILE_KEY],
+    );
   }
 
   async listFiles() {
@@ -165,16 +180,7 @@ export class ReportsBucketService {
         return this.invalid('The selected AR Format file does not exist', 404);
       }
 
-      await this.db.query(
-        `INSERT INTO system_settings
-             (setting_key, setting_value, data_type, category, description, updated_by)
-           VALUES ($3, $1, 'string', 'system', 'The AR Format file downloaded by clients', $2)
-           ON CONFLICT (setting_key) DO UPDATE
-             SET setting_value = EXCLUDED.setting_value,
-                 updated_by = EXCLUDED.updated_by,
-                 updated_at = NOW()`,
-        [name, user.id, AR_FORMAT_MAIN_FILE_KEY],
-      );
+      await this.designateMain(user.id, name);
 
       return SuccessHandler('Main AR Format file updated successfully', 200, {
         name,
@@ -190,10 +196,10 @@ export class ReportsBucketService {
     }
   }
 
-  async uploadFile(_user: UserSession, file: MultipartFile) {
+  async uploadFile(user: UserSession, file: MultipartFile, setMain = false) {
     try {
-      if (!file.filename.toLowerCase().endsWith('.ps1')) {
-        return this.invalid('Only PowerShell (.ps1) files are supported');
+      if (!file.filename.toLowerCase().endsWith('.docx')) {
+        return this.invalid('Only Word (.docx) files are supported');
       }
 
       const supabase = this.getSupabase();
@@ -203,13 +209,16 @@ export class ReportsBucketService {
       const { error } = await supabase.storage
         .from(AR_FORMAT_BUCKET)
         .upload(objectPath, await file.toBuffer(), {
-          contentType: 'application/octet-stream',
+          contentType: DOCX_MIME,
           upsert: false,
         });
       if (error) throw new Error(`AR Format upload failed: ${error.message}`);
 
+      if (setMain) await this.designateMain(user.id, objectPath);
+
       return SuccessHandler('AR Format file uploaded successfully', 201, {
         name: objectPath,
+        is_main: setMain,
       });
     } catch (error) {
       this.logger.error(error);

@@ -172,20 +172,15 @@ export class ReportsController {
     return this.reportsService.deleteReportEntry(user, data);
   }
 
+  /* ── AR format files ──
+   * Static segments (`main`, `download`, `files`) MUST be declared before
+   * `:name`, otherwise Fastify/Nest matches `main` / `download` as a name.
+   */
+
   @Get('ar-formats')
   @UseGuards(JwtCookieGuard)
   async fetchArFormats() {
     return this.reportsBucketService.listFiles();
-  }
-
-  @Get('ar-formats/:name')
-  getFile(@Param('name') name: string) {
-    return this.reportsBucketService.getFile(name);
-  }
-
-  @Get('ar-formats/download')
-  downloadFile(@Query('name') name: string) {
-    return this.reportsBucketService.getFile(name);
   }
 
   @Get('ar-formats/main')
@@ -193,23 +188,42 @@ export class ReportsController {
     return this.reportsBucketService.getMainFile();
   }
 
+  @Get('ar-formats/download')
+  downloadFile(@Query('name') name: string) {
+    return this.reportsBucketService.getFile(name);
+  }
+
+  @Get('ar-formats/:name')
+  getFile(@Param('name') name: string) {
+    return this.reportsBucketService.getFile(name);
+  }
+
   @Post('ar-formats/files')
+  @Roles('admin', 'professor', 'staff')
+  @UseGuards(JwtCookieGuard)
   async uploadFile(
     @CurrentUser() user: UserSession,
     @Req() request: FastifyRequest,
+    @Query('main') main?: string,
   ) {
     const file = await request.file();
     if (!file)
-      return this.reportsBucketService.invalid('A PowerShell file is required');
-    return this.reportsBucketService.uploadFile(user, file);
+      return this.reportsBucketService.invalid(
+        'A Word (.docx) file is required',
+      );
+    return this.reportsBucketService.uploadFile(user, file, main === 'true');
   }
 
   @Delete('ar-formats/files')
-  async deleteFile(@Query() name: string) {
+  @Roles('admin', 'professor', 'staff')
+  @UseGuards(JwtCookieGuard)
+  async deleteFile(@Query('name') name: string) {
     return this.reportsBucketService.deleteFile(name);
   }
 
   @Post('ar-formats/main')
+  @Roles('admin', 'professor', 'staff')
+  @UseGuards(JwtCookieGuard)
   setMainFile(
     @CurrentUser() user: UserSession,
     @Body() data: { name?: string },
