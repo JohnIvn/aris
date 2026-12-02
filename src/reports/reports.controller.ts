@@ -2,10 +2,14 @@ import {
   Body,
   Controller,
   DefaultValuePipe,
+  Delete,
   Get,
+  Param,
   ParseIntPipe,
   Patch,
+  Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ReportsService } from './reports.service';
@@ -25,10 +29,15 @@ import { CurrentUser } from '../lib/decorators/cookie-decorator';
 import { type UserSession } from '../lib/data/interfaces';
 import { JwtCookieGuard } from '../lib/guards/jwt.guard';
 import { Roles } from '../lib/decorators/roles.decorator';
+import { ReportsBucketService } from './reports-bucket.service';
+import { type FastifyRequest } from 'fastify';
 
 @Controller('reports')
 export class ReportsController {
-  constructor(private readonly reportsService: ReportsService) {}
+  constructor(
+    private readonly reportsService: ReportsService,
+    private readonly reportsBucketService: ReportsBucketService,
+  ) {}
 
   @Get('mobile')
   @Roles('professor', 'staff')
@@ -161,5 +170,50 @@ export class ReportsController {
     @Body() data: ReportEntryDeleteDto,
   ) {
     return this.reportsService.deleteReportEntry(user, data);
+  }
+
+  @Get('ar-formats')
+  @UseGuards(JwtCookieGuard)
+  async fetchArFormats() {
+    return this.reportsBucketService.listFiles();
+  }
+
+  @Get('ar-formats/:name')
+  getFile(@Param('name') name: string) {
+    return this.reportsBucketService.getFile(name);
+  }
+
+  @Get('ar-formats/download')
+  downloadFile(@Query('name') name: string) {
+    return this.reportsBucketService.getFile(name);
+  }
+
+  @Get('ar-formats/main')
+  getMainFile() {
+    return this.reportsBucketService.getMainFile();
+  }
+
+  @Post('ar-formats/files')
+  async uploadFile(
+    @CurrentUser() user: UserSession,
+    @Req() request: FastifyRequest,
+  ) {
+    const file = await request.file();
+    if (!file)
+      return this.reportsBucketService.invalid('A PowerShell file is required');
+    return this.reportsBucketService.uploadFile(user, file);
+  }
+
+  @Delete('ar-formats/files')
+  async deleteFile(@Query() name: string) {
+    return this.reportsBucketService.deleteFile(name);
+  }
+
+  @Post('ar-formats/main')
+  setMainFile(
+    @CurrentUser() user: UserSession,
+    @Body() data: { name?: string },
+  ) {
+    return this.reportsBucketService.setMainFile(user, data.name);
   }
 }

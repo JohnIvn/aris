@@ -576,23 +576,35 @@ export class ReportsService {
               ) * 100,
             ) / 100;
 
-          const arResolved = resolveItemStages((report as any).workflow_snapshot, 'AR');
-          let arCurrentIdx = arResolved.stages.findIndex((s) => s.stage_key === report.approval_stage);
+          const arResolved = resolveItemStages(
+            (report as any).workflow_snapshot,
+            'AR',
+          );
+          let arCurrentIdx = arResolved.stages.findIndex(
+            (s) => s.stage_key === report.approval_stage,
+          );
           if (arCurrentIdx === -1 && (report as any).current_stage) {
             arCurrentIdx = arResolved.stages.findIndex(
-              (s) => s.label.toLowerCase() === (report as any).current_stage.toLowerCase(),
+              (s) =>
+                s.label.toLowerCase() ===
+                (report as any).current_stage.toLowerCase(),
             );
           }
           if (arCurrentIdx === -1) arCurrentIdx = 0;
           const arCurrentStage = arResolved.stages[arCurrentIdx];
 
-          const dtrResolved = resolveItemStages(dtrSubmission?.workflow_snapshot, 'DTR');
+          const dtrResolved = resolveItemStages(
+            dtrSubmission?.workflow_snapshot,
+            'DTR',
+          );
           let dtrCurrentIdx = dtrResolved.stages.findIndex(
             (s) => s.stage_key === dtrSubmission?.approval_stage,
           );
           if (dtrCurrentIdx === -1 && dtrSubmission?.current_stage) {
             dtrCurrentIdx = dtrResolved.stages.findIndex(
-              (s) => s.label.toLowerCase() === dtrSubmission.current_stage.toLowerCase(),
+              (s) =>
+                s.label.toLowerCase() ===
+                dtrSubmission.current_stage.toLowerCase(),
             );
           }
           if (dtrCurrentIdx === -1) dtrCurrentIdx = 0;
@@ -604,7 +616,10 @@ export class ReportsService {
             periodEnd: report.period_end,
             periodLabel,
             stage: report.approval_stage,
-            current_stage: (report as any).current_stage || arCurrentStage?.label || report.approval_stage,
+            current_stage:
+              (report as any).current_stage ||
+              arCurrentStage?.label ||
+              report.approval_stage,
             currentStageIndex: arCurrentIdx,
             stages: arResolved.stages,
             isPastFlow: arResolved.isPastFlow,
@@ -613,7 +628,10 @@ export class ReportsService {
             status: report.submission_status ?? null,
             submission_notes: report.submission_notes ?? report.remarks ?? null,
             dtr_approval_stage: dtrSubmission?.approval_stage ?? null,
-            dtr_current_stage: dtrSubmission?.current_stage || dtrCurrentStage?.label || dtrSubmission?.approval_stage,
+            dtr_current_stage:
+              dtrSubmission?.current_stage ||
+              dtrCurrentStage?.label ||
+              dtrSubmission?.approval_stage,
             dtr_currentStageIndex: dtrCurrentIdx,
             dtr_stages: dtrResolved.stages,
             dtr_isPastFlow: dtrResolved.isPastFlow,
