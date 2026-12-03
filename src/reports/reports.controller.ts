@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseEnumPipe,
   ParseIntPipe,
   Patch,
   Post,
@@ -29,8 +30,11 @@ import { CurrentUser } from '../lib/decorators/cookie-decorator';
 import { type UserSession } from '../lib/data/interfaces';
 import { JwtCookieGuard } from '../lib/guards/jwt.guard';
 import { Roles } from '../lib/decorators/roles.decorator';
-import { ReportsBucketService } from './reports-bucket.service';
+import { BucketFormat, ReportsBucketService } from './reports-bucket.service';
 import { type FastifyRequest } from 'fastify';
+
+// :format is validated against BucketFormat ('ar' | 'dtr'); anything else is a 400
+const FormatParam = Param('format', new ParseEnumPipe(BucketFormat));
 
 @Controller('reports')
 export class ReportsController {
@@ -172,37 +176,33 @@ export class ReportsController {
     return this.reportsService.deleteReportEntry(user, data);
   }
 
-  /* ── AR format files ──
-   * Static segments (`main`, `download`, `files`) MUST be declared before
-   * `:name`, otherwise Fastify/Nest matches `main` / `download` as a name.
+  /* ── Format files (ar_format / dtr_format buckets) ──
+   * One set of routes for every format: /reports/formats/ar/... and
+   * /reports/formats/dtr/...
    */
 
-  @Get('ar-formats')
+  @Get('formats/:format')
   @UseGuards(JwtCookieGuard)
-  async fetchArFormats() {
-    return this.reportsBucketService.listFiles();
+  async fetchFormats(@FormatParam format: BucketFormat) {
+    return this.reportsBucketService.listFiles(format);
   }
 
-  @Get('ar-formats/main')
-  getMainFile() {
-    return this.reportsBucketService.getMainFile();
+  @Get('formats/:format/main')
+  getMainFile(@FormatParam format: BucketFormat) {
+    return this.reportsBucketService.getMainFile(format);
   }
 
-  @Get('ar-formats/download')
-  downloadFile(@Query('name') name: string) {
-    return this.reportsBucketService.getFile(name);
+  @Get('formats/:format/download')
+  downloadFile(@FormatParam format: BucketFormat, @Query('name') name: string) {
+    return this.reportsBucketService.getFile(format, name);
   }
 
-  @Get('ar-formats/:name')
-  getFile(@Param('name') name: string) {
-    return this.reportsBucketService.getFile(name);
-  }
-
-  @Post('ar-formats/files')
+  @Post('formats/:format/files')
   @Roles('admin', 'professor', 'staff')
   @UseGuards(JwtCookieGuard)
   async uploadFile(
     @CurrentUser() user: UserSession,
+    @FormatParam format: BucketFormat,
     @Req() request: FastifyRequest,
     @Query('main') main?: string,
   ) {
@@ -211,23 +211,32 @@ export class ReportsController {
       return this.reportsBucketService.invalid(
         'A Word (.docx) file is required',
       );
-    return this.reportsBucketService.uploadFile(user, file, main === 'true');
+    return this.reportsBucketService.uploadFile(
+      user,
+      format,
+      file,
+      main === 'true',
+    );
   }
 
-  @Delete('ar-formats/files')
+  @Delete('formats/:format/files')
   @Roles('admin', 'professor', 'staff')
   @UseGuards(JwtCookieGuard)
-  async deleteFile(@Query('name') name: string) {
-    return this.reportsBucketService.deleteFile(name);
+  async deleteFile(
+    @FormatParam format: BucketFormat,
+    @Query('name') name: string,
+  ) {
+    return this.reportsBucketService.deleteFile(format, name);
   }
 
-  @Post('ar-formats/main')
+  @Post('formats/:format/main')
   @Roles('admin', 'professor', 'staff')
   @UseGuards(JwtCookieGuard)
   setMainFile(
     @CurrentUser() user: UserSession,
+    @FormatParam format: BucketFormat,
     @Body() data: { name?: string },
   ) {
-    return this.reportsBucketService.setMainFile(user, data.name);
+    return this.reportsBucketService.setMainFile(user, format, data.name);
   }
 }
