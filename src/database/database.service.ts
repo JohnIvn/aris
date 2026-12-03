@@ -36,6 +36,7 @@ import createDtrBiometricsModel from './models/dtr_biometrics.model';
 import createAuthenticatorModel from './models/authenticators.model';
 import createBiometricsTransactions from './models/biometrics_transactions.model';
 import createUserIdBiometricsModel from './models/user_id_biometrics.model';
+import { createProfessorAllocations } from './models/professor_allocations.model';
 
 dotenv.config();
 
@@ -130,6 +131,7 @@ export class DatabaseService implements OnModuleInit {
       await createUserPreferences(this.pool);
       await createUserNotifications(this.pool);
       await createCurriculumModel(this.pool);
+      await createProfessorAllocations(this.pool);
       await createDirectMessages(this.pool);
       await createBiometricsTransactions(this.pool);
       await createUserIdBiometricsModel(this.pool);
