@@ -293,7 +293,7 @@ export class ApprovalsService {
   // STAGES CRUD (Admin Managed)
   // ==========================================
 
-  async getStages(documentType?: string) {
+  async getStages(documentType?: string, includeDeleted = false) {
     try {
       const query = `
         SELECT
@@ -307,13 +307,18 @@ export class ApprovalsService {
           description,
           is_final,
           is_active,
+          deleted_at,
           created_at,
           updated_at
         FROM approval_stages
-        WHERE ($1::text IS NULL OR document_type = $1 OR document_type = 'ALL')
+        WHERE ($2::boolean = TRUE OR deleted_at IS NULL)
+          AND ($1::text IS NULL OR document_type = $1 OR document_type = 'ALL')
         ORDER BY document_type ASC, stage_order ASC
       `;
-      const res = await this.client.query(query, [documentType || null]);
+      const res = await this.client.query(query, [
+        documentType || null,
+        includeDeleted,
+      ]);
       return SuccessHandler(
         'Approval stages fetched successfully',
         200,
@@ -336,7 +341,7 @@ export class ApprovalsService {
       const orderRes = await this.client.query(
         `SELECT COALESCE(MAX(stage_order), 0) + 1 AS next_order
            FROM approval_stages
-          WHERE document_type = $1`,
+          WHERE document_type = $1 AND deleted_at IS NULL`,
         [docType],
       );
       const stageOrder =
@@ -348,11 +353,12 @@ export class ApprovalsService {
         await this.client.query(
           `UPDATE approval_stages
               SET is_final = FALSE
-            WHERE document_type = $1`,
+            WHERE document_type = $1 AND deleted_at IS NULL`,
           [docType],
         );
       }
 
+      const roleName = (dto.role_name || dto.label).trim();
       const insertRes = await this.client.query(
         `INSERT INTO approval_stages (
            stage_key, label, role_name, stage_order, document_type,
@@ -362,7 +368,7 @@ export class ApprovalsService {
         [
           stageKey,
           dto.label.trim(),
-          (dto.role_name || dto.label).trim(),
+          roleName,
           stageOrder,
           docType,
           dto.color || '#3a7d4e',
@@ -371,6 +377,8 @@ export class ApprovalsService {
           dto.is_active !== undefined ? Boolean(dto.is_active) : true,
         ],
       );
+
+      await this.ensureStaffRoleExists(roleName);
 
       await this.loggerService.logUserAction({
         user_id: user.id,
@@ -399,7 +407,7 @@ export class ApprovalsService {
       }
 
       const existingRes = await this.client.query(
-        `SELECT * FROM approval_stages WHERE id = $1 LIMIT 1`,
+        `SELECT * FROM approval_stages WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
         [id],
       );
       if (existingRes.rows.length === 0) {
@@ -443,6 +451,10 @@ export class ApprovalsService {
         ],
       );
 
+      if (dto.role_name?.trim()) {
+        await this.ensureStaffRoleExists(dto.role_name);
+      }
+
       await this.loggerService.logUserAction({
         user_id: user.id,
         role: user.role,
@@ -463,6 +475,69 @@ export class ApprovalsService {
     }
   }
 
+  private async ensureStaffRoleExists(rawRoleName?: string | null) {
+    const roleName = (rawRoleName || '').trim();
+    if (!roleName) return;
+
+    const lower = roleName.toLowerCase();
+    if (
+      lower === 'admin' ||
+      lower === 'administrator' ||
+      lower === 'prof' ||
+      lower === 'professor'
+    ) {
+      return;
+    }
+
+    const existing = await this.client.query<{
+      id: string;
+      is_active: boolean;
+    }>(
+      `SELECT id, is_active
+         FROM staff_roles
+        WHERE LOWER(name) = LOWER($1)
+        LIMIT 1`,
+      [roleName],
+    );
+
+    if (existing.rows.length > 0) {
+      if (!existing.rows[0].is_active) {
+        await this.client.query(
+          `UPDATE staff_roles
+              SET is_active = TRUE, updated_at = NOW()
+            WHERE id = $1`,
+          [existing.rows[0].id],
+        );
+      }
+      return;
+    }
+
+    const baseCode =
+      roleName
+        .replace(/[^A-Za-z0-9]/g, '')
+        .toUpperCase()
+        .slice(0, 3) || 'STF';
+
+    let code = baseCode;
+    let suffix = 1;
+    while (true) {
+      const codeCheck = await this.client.query(
+        `SELECT 1 FROM staff_roles WHERE UPPER(code) = $1 LIMIT 1`,
+        [code],
+      );
+      if (codeCheck.rows.length === 0) break;
+      code = `${baseCode}${suffix}`;
+      suffix++;
+    }
+
+    await this.client.query(
+      `INSERT INTO staff_roles (name, code, description, is_active)
+       VALUES ($1, $2, $3, TRUE)
+       ON CONFLICT (name) DO NOTHING`,
+      [roleName, code, `Staff role for ${roleName} approval stage`],
+    );
+  }
+
   async deleteStage(user: UserSession, id: string) {
     try {
       if (user.role !== 'admin') {
@@ -470,7 +545,7 @@ export class ApprovalsService {
       }
 
       const existingRes = await this.client.query(
-        `SELECT * FROM approval_stages WHERE id = $1 LIMIT 1`,
+        `SELECT * FROM approval_stages WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
         [id],
       );
       if (existingRes.rows.length === 0) {
@@ -478,10 +553,11 @@ export class ApprovalsService {
       }
       const stage = existingRes.rows[0];
 
-      // Soft delete: marks is_active = FALSE so existing paper flow applications referencing this stage are never corrupted
+      // Soft delete: sets deleted_at and is_active = FALSE so existing paper flow applications referencing this stage remain intact
       await this.client.query(
         `UPDATE approval_stages
-            SET is_active = FALSE,
+            SET deleted_at = NOW(),
+                is_active = FALSE,
                 updated_at = NOW()
           WHERE id = $1`,
         [id],
@@ -496,9 +572,58 @@ export class ApprovalsService {
       });
 
       return SuccessHandler(
-        'Approval stage deactivated successfully. Past paper flow applications referencing it remain safe.',
+        'Approval stage deleted successfully. Past paper flow applications referencing it remain safe.',
         200,
-        { id, deactivated: true },
+        { id, deleted: true },
+      );
+    } catch (error) {
+      return error instanceof Error
+        ? ErrorHandler(error.message, 500)
+        : ErrorHandler('Server Error', 500);
+    }
+  }
+
+  async restoreStage(user: UserSession, id: string) {
+    try {
+      if (user.role !== 'admin') {
+        return ErrorHandler('Unauthorized. Admin access required.', 403);
+      }
+
+      const existingRes = await this.client.query(
+        `SELECT * FROM approval_stages WHERE id = $1 AND deleted_at IS NOT NULL LIMIT 1`,
+        [id],
+      );
+      if (existingRes.rows.length === 0) {
+        return ErrorHandler('Deleted approval stage not found', 404);
+      }
+
+      const restoreRes = await this.client.query(
+        `UPDATE approval_stages
+            SET deleted_at = NULL,
+                is_active = TRUE,
+                updated_at = NOW()
+          WHERE id = $1
+          RETURNING *`,
+        [id],
+      );
+
+      const restored = restoreRes.rows[0];
+      if (restored?.role_name) {
+        await this.ensureStaffRoleExists(restored.role_name);
+      }
+
+      await this.loggerService.logUserAction({
+        user_id: user.id,
+        role: user.role,
+        action_type: 'restore_stage',
+        action_status: 'success',
+        metadata: { stage_id: id, stage_key: restored?.stage_key },
+      });
+
+      return SuccessHandler(
+        'Approval stage restored successfully',
+        200,
+        restored,
       );
     } catch (error) {
       return error instanceof Error
@@ -518,13 +643,13 @@ export class ApprovalsService {
           `UPDATE approval_stages
               SET stage_order = $1,
                   updated_at = NOW()
-            WHERE id = $2`,
+            WHERE id = $2 AND deleted_at IS NULL`,
           [item.stage_order, item.id],
         );
       }
 
       const res = await this.client.query(`
-        SELECT * FROM approval_stages ORDER BY document_type ASC, stage_order ASC
+        SELECT * FROM approval_stages WHERE deleted_at IS NULL ORDER BY document_type ASC, stage_order ASC
       `);
 
       return SuccessHandler(
@@ -553,7 +678,8 @@ export class ApprovalsService {
                                  'DTR-AP-STG-1', 'DTR-AP-STG-2', 'DTR-AP-STG-3', 'DTR-AP-STG-4');
 
         UPDATE approval_stages
-           SET is_active = TRUE,
+           SET deleted_at = NULL,
+               is_active = TRUE,
                stage_order = CASE stage_key
                  WHEN 'AR-AP-STG-1' THEN 1
                  WHEN 'AR-AP-STG-2' THEN 2
@@ -564,11 +690,13 @@ export class ApprovalsService {
                  WHEN 'DTR-AP-STG-3' THEN 3
                  WHEN 'DTR-AP-STG-4' THEN 4
                  ELSE stage_order
-               END;
+               END
+         WHERE stage_key IN ('AR-AP-STG-1', 'AR-AP-STG-2', 'AR-AP-STG-3', 'AR-AP-STG-4',
+                             'DTR-AP-STG-1', 'DTR-AP-STG-2', 'DTR-AP-STG-3', 'DTR-AP-STG-4');
       `);
 
       const res = await this.client.query(`
-        SELECT * FROM approval_stages WHERE is_active = TRUE ORDER BY document_type ASC, stage_order ASC
+        SELECT * FROM approval_stages WHERE deleted_at IS NULL AND is_active = TRUE ORDER BY document_type ASC, stage_order ASC
       `);
 
       return SuccessHandler(
