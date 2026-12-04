@@ -37,7 +37,8 @@ export const LEGACY_AR_STAGES: ApprovalStageItem[] = [
     role_name: 'Checker',
     stage_order: 1,
     color: '#3a7d4e',
-    description: 'Initial verification of attendance and accomplishment report entries',
+    description:
+      'Initial verification of attendance and accomplishment report entries',
     is_final: false,
   },
   {
@@ -195,10 +196,26 @@ export function matchesStaffPosition(
   const l = (stageLabel || '').trim().toLowerCase();
 
   // Canonical standard role checks
-  if (pos.includes('check') && (r.includes('check') || l.includes('check'))) return true;
-  if (pos.includes('sec') && (r.includes('sec') || l.includes('sec'))) return true;
-  if ((pos.includes('hr') || pos.includes('human')) && (r.includes('hr') || l.includes('hr') || r.includes('human') || l.includes('human'))) return true;
-  if ((pos.includes('account') || pos.includes('payroll')) && (r.includes('account') || l.includes('account') || r.includes('payroll') || l.includes('payroll'))) return true;
+  if (pos.includes('check') && (r.includes('check') || l.includes('check')))
+    return true;
+  if (pos.includes('sec') && (r.includes('sec') || l.includes('sec')))
+    return true;
+  if (
+    (pos.includes('hr') || pos.includes('human')) &&
+    (r.includes('hr') ||
+      l.includes('hr') ||
+      r.includes('human') ||
+      l.includes('human'))
+  )
+    return true;
+  if (
+    (pos.includes('account') || pos.includes('payroll')) &&
+    (r.includes('account') ||
+      l.includes('account') ||
+      r.includes('payroll') ||
+      l.includes('payroll'))
+  )
+    return true;
 
   // General flexible match
   if (r && (pos.includes(r) || r.includes(pos))) return true;
@@ -213,7 +230,8 @@ export function resolveItemStages(
 ): { stages: ApprovalStageItem[]; isPastFlow: boolean } {
   if (snapshot) {
     try {
-      const parsed = typeof snapshot === 'string' ? JSON.parse(snapshot) : snapshot;
+      const parsed =
+        typeof snapshot === 'string' ? JSON.parse(snapshot) : snapshot;
       if (Array.isArray(parsed) && parsed.length > 0) {
         return {
           stages: parsed.map((s, idx) => ({
@@ -296,7 +314,11 @@ export class ApprovalsService {
         ORDER BY document_type ASC, stage_order ASC
       `;
       const res = await this.client.query(query, [documentType || null]);
-      return SuccessHandler('Approval stages fetched successfully', 200, res.rows);
+      return SuccessHandler(
+        'Approval stages fetched successfully',
+        200,
+        res.rows,
+      );
     } catch (error) {
       return error instanceof Error
         ? ErrorHandler(error.message, 500)
@@ -317,7 +339,8 @@ export class ApprovalsService {
           WHERE document_type = $1`,
         [docType],
       );
-      const stageOrder = dto.stage_order || Number(orderRes.rows[0]?.next_order) || 1;
+      const stageOrder =
+        dto.stage_order || Number(orderRes.rows[0]?.next_order) || 1;
       const stageKey = `${docType}-AP-STG-${Date.now().toString(36).toUpperCase()}`;
 
       // If marking as final, unmark other final stages for this document type
@@ -357,7 +380,11 @@ export class ApprovalsService {
         metadata: { stage: insertRes.rows[0] },
       });
 
-      return SuccessHandler('Approval stage created successfully', 201, insertRes.rows[0]);
+      return SuccessHandler(
+        'Approval stage created successfully',
+        201,
+        insertRes.rows[0],
+      );
     } catch (error) {
       return error instanceof Error
         ? ErrorHandler(error.message, 500)
@@ -424,7 +451,11 @@ export class ApprovalsService {
         metadata: { stage: updateRes.rows[0] },
       });
 
-      return SuccessHandler('Approval stage updated successfully', 200, updateRes.rows[0]);
+      return SuccessHandler(
+        'Approval stage updated successfully',
+        200,
+        updateRes.rows[0],
+      );
     } catch (error) {
       return error instanceof Error
         ? ErrorHandler(error.message, 500)
@@ -496,7 +527,11 @@ export class ApprovalsService {
         SELECT * FROM approval_stages ORDER BY document_type ASC, stage_order ASC
       `);
 
-      return SuccessHandler('Approval stages reordered successfully', 200, res.rows);
+      return SuccessHandler(
+        'Approval stages reordered successfully',
+        200,
+        res.rows,
+      );
     } catch (error) {
       return error instanceof Error
         ? ErrorHandler(error.message, 500)
@@ -536,7 +571,11 @@ export class ApprovalsService {
         SELECT * FROM approval_stages WHERE is_active = TRUE ORDER BY document_type ASC, stage_order ASC
       `);
 
-      return SuccessHandler('Approval stages reset to default canonical pipeline', 200, res.rows);
+      return SuccessHandler(
+        'Approval stages reset to default canonical pipeline',
+        200,
+        res.rows,
+      );
     } catch (error) {
       return error instanceof Error
         ? ErrorHandler(error.message, 500)
@@ -769,7 +808,10 @@ export class ApprovalsService {
         const refStr = `AR-${ar.faculty_no || '000'}-${ar.id.slice(0, 8).toUpperCase()}`;
 
         // Dynamic workflow stage resolution (preserving past flow applications)
-        const { stages, isPastFlow } = resolveItemStages(ar.workflow_snapshot, 'AR');
+        const { stages, isPastFlow } = resolveItemStages(
+          ar.workflow_snapshot,
+          'AR',
+        );
         let currentStageIndex = stages.findIndex(
           (s) => s.stage_key === ar.approval_stage,
         );
@@ -783,11 +825,17 @@ export class ApprovalsService {
         }
 
         const currentStageObj = stages[currentStageIndex] || stages[0];
-        const stageLabel = currentStageObj?.label || ar.stage_label || 'Checker';
-        const stageRole = currentStageObj?.role_name || currentStageObj?.label || 'Checker';
-        const stageColor = currentStageObj?.color || ar.stage_color || '#3a7d4e';
-        const stageOrder = currentStageObj?.stage_order || currentStageIndex + 1;
-        const isFinalStage = Boolean(currentStageObj?.is_final || currentStageIndex === stages.length - 1);
+        const stageLabel =
+          currentStageObj?.label || ar.stage_label || 'Checker';
+        const stageRole =
+          currentStageObj?.role_name || currentStageObj?.label || 'Checker';
+        const stageColor =
+          currentStageObj?.color || ar.stage_color || '#3a7d4e';
+        const stageOrder =
+          currentStageObj?.stage_order || currentStageIndex + 1;
+        const isFinalStage = Boolean(
+          currentStageObj?.is_final || currentStageIndex === stages.length - 1,
+        );
 
         const isDisapproved =
           ar.submission_status === 'disapproved' ||
@@ -814,7 +862,10 @@ export class ApprovalsService {
         } else if (isResubmitted) {
           status = 'Pending';
           action = 'AR resubmitted with corrections · Pending review';
-        } else if (ar.submission_status === 'approved' || (isFinalStage && (ar.payroll_availability || ar.payroll_received))) {
+        } else if (
+          ar.submission_status === 'approved' ||
+          (isFinalStage && (ar.payroll_availability || ar.payroll_received))
+        ) {
           status = 'Approved';
           action = ar.payroll_received
             ? 'AR approved · Payroll received'
@@ -826,7 +877,8 @@ export class ApprovalsService {
         }
 
         const reviewer =
-          ar.reviewer_name || (stageLabel ? `${stageLabel} Reviewer` : 'Reviewer');
+          ar.reviewer_name ||
+          (stageLabel ? `${stageLabel} Reviewer` : 'Reviewer');
 
         const reviewedAt = `${formatDate(ar.updated_at || ar.created_at)} · ${formatTime(ar.updated_at || ar.created_at)}`;
         const submitted = `${formatDate(ar.created_at)} · ${formatTime(ar.created_at)}`;
@@ -918,13 +970,17 @@ export class ApprovalsService {
         ];
 
         // Dynamic workflow stage resolution (preserving past flow applications)
-        const { stages, isPastFlow } = resolveItemStages(first.workflow_snapshot, 'DTR');
+        const { stages, isPastFlow } = resolveItemStages(
+          first.workflow_snapshot,
+          'DTR',
+        );
         let currentStageIndex = stages.findIndex(
           (s) => s.stage_key === first.approval_stage,
         );
         if (currentStageIndex === -1 && first.dtr_current_stage) {
           currentStageIndex = stages.findIndex(
-            (s) => s.label.toLowerCase() === first.dtr_current_stage.toLowerCase(),
+            (s) =>
+              s.label.toLowerCase() === first.dtr_current_stage.toLowerCase(),
           );
         }
         if (currentStageIndex === -1) {
@@ -932,11 +988,17 @@ export class ApprovalsService {
         }
 
         const currentStageObj = stages[currentStageIndex] || stages[0];
-        const stageLabel = currentStageObj?.label || first.stage_label || 'Checker';
-        const stageRole = currentStageObj?.role_name || currentStageObj?.label || 'Checker';
-        const stageColor = currentStageObj?.color || first.stage_color || '#3a7d4e';
-        const stageOrder = currentStageObj?.stage_order || currentStageIndex + 1;
-        const isFinalStage = Boolean(currentStageObj?.is_final || currentStageIndex === stages.length - 1);
+        const stageLabel =
+          currentStageObj?.label || first.stage_label || 'Checker';
+        const stageRole =
+          currentStageObj?.role_name || currentStageObj?.label || 'Checker';
+        const stageColor =
+          currentStageObj?.color || first.stage_color || '#3a7d4e';
+        const stageOrder =
+          currentStageObj?.stage_order || currentStageIndex + 1;
+        const isFinalStage = Boolean(
+          currentStageObj?.is_final || currentStageIndex === stages.length - 1,
+        );
 
         let status: StatusKind = 'Pending';
         let action = `DTR submitted · ${stageLabel}`;
@@ -951,7 +1013,10 @@ export class ApprovalsService {
         if (isDtrDisapproved) {
           status = 'Disapproved';
           action = 'DTR returned for correction';
-        } else if (first.submission_status === 'approved' || (isFinalStage && first.submission_status !== 'pending')) {
+        } else if (
+          first.submission_status === 'approved' ||
+          (isFinalStage && first.submission_status !== 'pending')
+        ) {
           status = 'Approved';
         }
 
@@ -1051,7 +1116,9 @@ export class ApprovalsService {
         const dtr = dtrSubmission.rows[0];
         const { stages } = resolveItemStages(dtr.workflow_snapshot, 'DTR');
 
-        let currentIdx = stages.findIndex((s) => s.stage_key === dtr.approval_stage);
+        let currentIdx = stages.findIndex(
+          (s) => s.stage_key === dtr.approval_stage,
+        );
         if (currentIdx === -1 && dtr.current_stage) {
           currentIdx = stages.findIndex(
             (s) => s.label.toLowerCase() === dtr.current_stage.toLowerCase(),
@@ -1064,7 +1131,11 @@ export class ApprovalsService {
         // Permission check for staff
         if (
           user.role === 'staff' &&
-          !matchesStaffPosition(staffPosition, currentStage?.role_name, currentStage?.label)
+          !matchesStaffPosition(
+            staffPosition,
+            currentStage?.role_name,
+            currentStage?.label,
+          )
         ) {
           return ErrorHandler(
             `You do not have permission to act on this DTR at the ${currentStage?.label || 'current'} stage`,
@@ -1073,10 +1144,17 @@ export class ApprovalsService {
         }
 
         const isDisapproved = action === 'Disapprove';
-        const isFinalStage = Boolean(currentStage?.is_final || currentIdx >= stages.length - 1);
-        const nextStage = !isFinalStage && !isDisapproved ? stages[currentIdx + 1] : null;
+        const isFinalStage = Boolean(
+          currentStage?.is_final || currentIdx >= stages.length - 1,
+        );
+        const nextStage =
+          !isFinalStage && !isDisapproved ? stages[currentIdx + 1] : null;
 
-        const nextStatus = isDisapproved ? 'disapproved' : isFinalStage ? 'approved' : 'pending';
+        const nextStatus = isDisapproved
+          ? 'disapproved'
+          : isFinalStage
+            ? 'approved'
+            : 'pending';
         const nextStageKey = isDisapproved
           ? dtr.approval_stage
           : nextStage
@@ -1132,7 +1210,12 @@ export class ApprovalsService {
             if (totalHours <= 0) totalHours = 80;
 
             const payrollConfig = await this.getPayrollConfig();
-            const calc = computePayrollAmount('DTR', totalHours, null, payrollConfig);
+            const calc = computePayrollAmount(
+              'DTR',
+              totalHours,
+              null,
+              payrollConfig,
+            );
             const dtrRate = calc.rate;
             const calculatedSalary = calc.netAmount;
 
@@ -1173,7 +1256,16 @@ export class ApprovalsService {
                ) VALUES (
                  $1, $1, $2, 'DTR', $3, $4, $5, $6, $7, $7, 'Approved', NOW(), $8
                ) RETURNING id`,
-              [profId, empId, periodStr, unitsStr, totalHours, dtrRate, calculatedSalary, meta],
+              [
+                profId,
+                empId,
+                periodStr,
+                unitsStr,
+                totalHours,
+                dtrRate,
+                calculatedSalary,
+                meta,
+              ],
             );
 
             await this.client.query(
@@ -1200,7 +1292,12 @@ export class ApprovalsService {
           role: user.role,
           action_type: 'update_dtr_submission',
           action_status: 'success',
-          metadata: { id, action, stage: currentStage?.label, remark: remarkText },
+          metadata: {
+            id,
+            action,
+            stage: currentStage?.label,
+            remark: remarkText,
+          },
         });
 
         return SuccessHandler('DTR decision saved successfully', 200, {
@@ -1228,7 +1325,9 @@ export class ApprovalsService {
       const ar = arCheck.rows[0];
       const { stages } = resolveItemStages(ar.workflow_snapshot, 'AR');
 
-      let currentIdx = stages.findIndex((s) => s.stage_key === ar.approval_stage);
+      let currentIdx = stages.findIndex(
+        (s) => s.stage_key === ar.approval_stage,
+      );
       if (currentIdx === -1 && ar.current_stage) {
         currentIdx = stages.findIndex(
           (s) => s.label.toLowerCase() === ar.current_stage.toLowerCase(),
@@ -1241,7 +1340,11 @@ export class ApprovalsService {
       // Permission check for staff
       if (
         user.role === 'staff' &&
-        !matchesStaffPosition(staffPosition, currentStage?.role_name, currentStage?.label)
+        !matchesStaffPosition(
+          staffPosition,
+          currentStage?.role_name,
+          currentStage?.label,
+        )
       ) {
         return ErrorHandler(
           `You do not have permission to act on this report at the ${currentStage?.label || 'current'} stage`,
@@ -1250,14 +1353,21 @@ export class ApprovalsService {
       }
 
       const isDisapproved = action === 'Disapprove';
-      const isFinalStage = Boolean(currentStage?.is_final || currentIdx >= stages.length - 1);
-      const nextStage = !isFinalStage && !isDisapproved ? stages[currentIdx + 1] : null;
+      const isFinalStage = Boolean(
+        currentStage?.is_final || currentIdx >= stages.length - 1,
+      );
+      const nextStage =
+        !isFinalStage && !isDisapproved ? stages[currentIdx + 1] : null;
 
       let payrollResult: any = null;
 
       if (!isDisapproved) {
-        const nextStageKey = nextStage ? nextStage.stage_key : currentStage?.stage_key || ar.approval_stage;
-        const nextStageLabel = nextStage ? nextStage.label : currentStage?.label || 'Approved';
+        const nextStageKey = nextStage
+          ? nextStage.stage_key
+          : currentStage?.stage_key || ar.approval_stage;
+        const nextStageLabel = nextStage
+          ? nextStage.label
+          : currentStage?.label || 'Approved';
         const remarkText =
           remark ||
           (isFinalStage
@@ -1327,7 +1437,9 @@ export class ApprovalsService {
             let h = Number(entry.shift_hours);
             if (isNaN(h) || h <= 0) {
               if (entry.shift_start && entry.shift_end) {
-                const [sh, sm] = String(entry.shift_start).split(':').map(Number);
+                const [sh, sm] = String(entry.shift_start)
+                  .split(':')
+                  .map(Number);
                 const [eh, em] = String(entry.shift_end).split(':').map(Number);
                 const diff = eh * 60 + (em || 0) - (sh * 60 + (sm || 0));
                 h = diff > 0 ? diff / 60 : 3;
@@ -1344,7 +1456,12 @@ export class ApprovalsService {
             totalHours = Number(payrollConfig.defaultCycleHours) || 30;
           }
 
-          const calc = computePayrollAmount('AR', totalHours, arInfo.faculty_position, payrollConfig);
+          const calc = computePayrollAmount(
+            'AR',
+            totalHours,
+            arInfo.faculty_position,
+            payrollConfig,
+          );
           const hourlyRate = calc.rate;
           const calculatedSalary = calc.netAmount;
 
@@ -1497,8 +1614,16 @@ export class ApprovalsService {
         id,
         action,
         remark,
-        stage: isDisapproved ? 'Faculty' : nextStage ? nextStage.label : currentStage?.label,
-        status: isDisapproved ? 'disapproved' : isFinalStage ? 'approved' : 'pending',
+        stage: isDisapproved
+          ? 'Faculty'
+          : nextStage
+            ? nextStage.label
+            : currentStage?.label,
+        status: isDisapproved
+          ? 'disapproved'
+          : isFinalStage
+            ? 'approved'
+            : 'pending',
         payroll: payrollResult,
       });
     } catch (error) {

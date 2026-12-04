@@ -344,7 +344,8 @@ export class AuditService {
         const periodStr = `${formatDate(ar.period_start)} – ${formatDate(ar.period_end)}`;
         const refStr = `AR-${ar.faculty_no || '000'}-${ar.id.slice(0, 8).toUpperCase()}`;
 
-        const { stages: arStages, isPastFlow: arIsPastFlow } = resolveItemStages(ar.workflow_snapshot, 'AR');
+        const { stages: arStages, isPastFlow: arIsPastFlow } =
+          resolveItemStages(ar.workflow_snapshot, 'AR');
         let currentStageIndex = arStages.findIndex(
           (s) => s.stage_key === ar.approval_stage,
         );
@@ -355,16 +356,22 @@ export class AuditService {
         }
         if (currentStageIndex === -1 && ar.approval_stage) {
           currentStageIndex = arStages.findIndex(
-            (s) => s.label.toLowerCase() === ar.approval_stage.toLowerCase() ||
-                   s.role_name?.toLowerCase() === ar.approval_stage.toLowerCase(),
+            (s) =>
+              s.label.toLowerCase() === ar.approval_stage.toLowerCase() ||
+              s.role_name?.toLowerCase() === ar.approval_stage.toLowerCase(),
           );
         }
         if (currentStageIndex === -1) currentStageIndex = 0;
 
         const currentStageObj = arStages[currentStageIndex] || arStages[0];
-        const stageLabel = currentStageObj?.label || ar.stage_label || 'Checker';
-        const stageRole = currentStageObj?.role_name || currentStageObj?.label || 'Checker';
-        const isFinalStage = Boolean(currentStageObj?.is_final || currentStageIndex === arStages.length - 1);
+        const stageLabel =
+          currentStageObj?.label || ar.stage_label || 'Checker';
+        const stageRole =
+          currentStageObj?.role_name || currentStageObj?.label || 'Checker';
+        const isFinalStage = Boolean(
+          currentStageObj?.is_final ||
+          currentStageIndex === arStages.length - 1,
+        );
 
         // Determine result and action
         let result: 'Approved' | 'Rejected' | 'Pending' = 'Pending';
@@ -382,7 +389,12 @@ export class AuditService {
         if (isDisapproved) {
           result = 'Rejected';
           action = 'AR rejected · Returned for correction';
-        } else if (isFinalStage && (ar.payroll_availability || ar.payroll_received || ar.submission_status === 'approved')) {
+        } else if (
+          isFinalStage &&
+          (ar.payroll_availability ||
+            ar.payroll_received ||
+            ar.submission_status === 'approved')
+        ) {
           result = 'Approved';
           action = ar.payroll_received
             ? 'AR approved · Payroll received'
@@ -490,27 +502,35 @@ export class AuditService {
           },
         ];
 
-        const { stages: dtrStages, isPastFlow: dtrIsPastFlow } = resolveItemStages(first.workflow_snapshot, 'DTR');
+        const { stages: dtrStages, isPastFlow: dtrIsPastFlow } =
+          resolveItemStages(first.workflow_snapshot, 'DTR');
         let currentStageIndex = dtrStages.findIndex(
           (s) => s.stage_key === first.approval_stage,
         );
         if (currentStageIndex === -1 && first.dtr_current_stage) {
           currentStageIndex = dtrStages.findIndex(
-            (s) => s.label.toLowerCase() === first.dtr_current_stage.toLowerCase(),
+            (s) =>
+              s.label.toLowerCase() === first.dtr_current_stage.toLowerCase(),
           );
         }
         if (currentStageIndex === -1 && first.approval_stage) {
           currentStageIndex = dtrStages.findIndex(
-            (s) => s.label.toLowerCase() === first.approval_stage.toLowerCase() ||
-                   s.role_name?.toLowerCase() === first.approval_stage.toLowerCase(),
+            (s) =>
+              s.label.toLowerCase() === first.approval_stage.toLowerCase() ||
+              s.role_name?.toLowerCase() === first.approval_stage.toLowerCase(),
           );
         }
         if (currentStageIndex === -1) currentStageIndex = 0;
 
         const currentStageObj = dtrStages[currentStageIndex] || dtrStages[0];
-        const stageLabel = currentStageObj?.label || first.stage_label || 'Checker';
-        const stageRole = currentStageObj?.role_name || currentStageObj?.label || 'Checker';
-        const isFinalStage = Boolean(currentStageObj?.is_final || currentStageIndex === dtrStages.length - 1);
+        const stageLabel =
+          currentStageObj?.label || first.stage_label || 'Checker';
+        const stageRole =
+          currentStageObj?.role_name || currentStageObj?.label || 'Checker';
+        const isFinalStage = Boolean(
+          currentStageObj?.is_final ||
+          currentStageIndex === dtrStages.length - 1,
+        );
 
         const submissionStatus = String(
           first.submission_status || '',
@@ -525,7 +545,10 @@ export class AuditService {
         ) {
           result = 'Rejected';
           action = 'DTR rejected · Returned for correction';
-        } else if (submissionStatus === 'approved' || (isFinalStage && submissionStatus !== 'pending')) {
+        } else if (
+          submissionStatus === 'approved' ||
+          (isFinalStage && submissionStatus !== 'pending')
+        ) {
           result = 'Approved';
           action = `DTR approved · ${stageLabel} validation complete`;
         } else if (isFinalStage) {

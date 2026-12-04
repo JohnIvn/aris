@@ -154,16 +154,19 @@ describe('ProfessorAllocationService room conflicts', () => {
 
   describe('ProfessorAllocationService section course uniqueness', () => {
     it('rejects a different course for an already allocated program/year/section in the same term', async () => {
-      const { service, queries } = createService([], [
-        {
-          index: 1,
-          year_level: 3,
-          section: 'A',
-          firstname: 'Ada',
-          lastname: 'Cruz',
-          course_code: 'IT301',
-        },
-      ]);
+      const { service, queries } = createService(
+        [],
+        [
+          {
+            index: 1,
+            year_level: 3,
+            section: 'A',
+            firstname: 'Ada',
+            lastname: 'Cruz',
+            course_code: 'IT301',
+          },
+        ],
+      );
 
       const result = await service.validate([validInput({ course: 'IT302' })]);
 

@@ -36,10 +36,7 @@ export class ApprovalsController {
   }
 
   @Post('stages')
-  createStage(
-    @CurrentUser() user: UserSession,
-    @Body() dto: CreateStageDto,
-  ) {
+  createStage(@CurrentUser() user: UserSession, @Body() dto: CreateStageDto) {
     return this.approvalsService.createStage(user, dto);
   }
 
@@ -66,10 +63,7 @@ export class ApprovalsController {
   }
 
   @Delete('stages/:id')
-  deleteStage(
-    @CurrentUser() user: UserSession,
-    @Param('id') id: string,
-  ) {
+  deleteStage(@CurrentUser() user: UserSession, @Param('id') id: string) {
     return this.approvalsService.deleteStage(user, id);
   }
 

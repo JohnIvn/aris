@@ -381,13 +381,21 @@ export class ProfessorSubmissionsService {
             `SELECT workflow_snapshot FROM accomplishment_reports WHERE id = $1 LIMIT 1`,
             [existingReportId],
           );
-          if (snapCheck.rows.length > 0 && snapCheck.rows[0].workflow_snapshot) {
+          if (
+            snapCheck.rows.length > 0 &&
+            snapCheck.rows[0].workflow_snapshot
+          ) {
             const rawSnap = snapCheck.rows[0].workflow_snapshot;
-            const parsedSnap = typeof rawSnap === 'string' ? JSON.parse(rawSnap) : rawSnap;
-            const snapList = Array.isArray(parsedSnap) ? parsedSnap : parsedSnap?.stages;
+            const parsedSnap =
+              typeof rawSnap === 'string' ? JSON.parse(rawSnap) : rawSnap;
+            const snapList = Array.isArray(parsedSnap)
+              ? parsedSnap
+              : parsedSnap?.stages;
             if (Array.isArray(snapList) && snapList.length > 0) {
-              initialStageKey = snapList[0].stage_key || snapList[0].key || initialStageKey;
-              initialStageLabel = snapList[0].label || snapList[0].role_name || initialStageLabel;
+              initialStageKey =
+                snapList[0].stage_key || snapList[0].key || initialStageKey;
+              initialStageLabel =
+                snapList[0].label || snapList[0].role_name || initialStageLabel;
             }
           } else {
             const activeArCheck = await this.client.query(`
