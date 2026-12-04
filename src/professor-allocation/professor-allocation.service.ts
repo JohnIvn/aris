@@ -52,6 +52,8 @@ type NormalizedAllocation = {
 
 type RowValidation = {
   index: number;
+  action?: 'new' | 'edited' | 'error';
+  existing_id?: string;
   errors: Record<string, string[]>;
   schedule_conflicts: {
     schedule_index: number;
@@ -77,6 +79,17 @@ type ValidationResult = {
   validCount: number;
   invalidCount: number;
 };
+
+function publicValidation(validation: ValidationResult): ValidationResult {
+  return {
+    ...validation,
+    rows: validation.rows.map((row) => {
+      const publicRow = { ...row };
+      delete publicRow.existing_id;
+      return publicRow;
+    }),
+  };
+}
 
 const DAY_NAMES = [
   'Monday',
@@ -543,7 +556,10 @@ export class ProfessorAllocationService implements OnModuleInit {
     };
   }
 
-  async validate(inputs: AllocationInput[]): Promise<ValidationResult> {
+  async validate(
+    inputs: AllocationInput[],
+    importMode = false,
+  ): Promise<ValidationResult> {
     if (!Array.isArray(inputs) || inputs.length > 5000) {
       throw new BadRequestException(
         'Submit between 1 and 5,000 allocation rows.',
@@ -551,7 +567,9 @@ export class ProfessorAllocationService implements OnModuleInit {
     }
     const client = await this.pool.connect();
     try {
-      return await this.validateRows(client, inputs);
+      return publicValidation(
+        await this.validateRows(client, inputs, importMode),
+      );
     } finally {
       client.release();
     }
@@ -654,18 +672,57 @@ export class ProfessorAllocationService implements OnModuleInit {
     try {
       await client.query('BEGIN');
       await this.lockRoomTerms(client, inputs);
-      const validation = await this.validateRows(client, inputs);
+      const validation = await this.validateRows(
+        client,
+        inputs,
+        operation === 'import',
+      );
       if (validation.invalidCount && !importOnlyValid) {
         throw new BadRequestException({
           message: 'No allocations were saved. Review the validation errors.',
-          errors: validation.rows,
+          errors: publicValidation(validation).rows,
         });
       }
 
-      const validRows = validation.rows.filter((row) => row.normalized);
+      const validRows = validation.rows.filter(
+        (row) => row.normalized && !Object.keys(row.errors).length,
+      );
       const batchId = operation === 'import' ? randomUUID() : null;
+      let insertedCount = 0;
+      let updatedCount = 0;
       for (const row of validRows) {
         const value = row.normalized!;
+        if (operation === 'import' && row.existing_id) {
+          const allocationId = row.existing_id;
+          await client.query(
+            `UPDATE professor_allocations
+                SET professor_id = $1, program_id = $2, course_id = $3,
+                    course_units = $4, year_level = $5, section = $6,
+                    academic_year = $7, semester = $8, class_type = $9,
+                    room = $10, updated_at = NOW()
+              WHERE id = $11`,
+            [
+              value.professor_id,
+              value.program_id,
+              value.course_id,
+              value.course_units,
+              value.year_level,
+              value.section,
+              value.academic_year,
+              value.semester,
+              value.class_type,
+              value.room,
+              allocationId,
+            ],
+          );
+          await client.query(
+            'DELETE FROM allocation_schedules WHERE allocation_id = $1',
+            [allocationId],
+          );
+          await this.insertSchedules(client, allocationId, value.schedules);
+          updatedCount += 1;
+          continue;
+        }
         const inserted = await client.query(
           `INSERT INTO professor_allocations (
              professor_id, course_id, program_id, course_units, year_level,
@@ -693,13 +750,15 @@ export class ProfessorAllocationService implements OnModuleInit {
           inserted.rows[0].id,
           value.schedules,
         );
+        insertedCount += 1;
       }
       await client.query('COMMIT');
       return {
         import_batch_id: batchId,
-        inserted: validRows.length,
+        inserted: insertedCount,
+        updated: updatedCount,
         skipped: validation.invalidCount,
-        validation,
+        validation: publicValidation(validation),
       };
     } catch (error) {
       try {
@@ -778,6 +837,7 @@ export class ProfessorAllocationService implements OnModuleInit {
   private async validateRows(
     client: PoolClient,
     inputs: AllocationInput[],
+    importMode = false,
   ): Promise<ValidationResult> {
     const [professors, programs, courses] = await Promise.all([
       client.query(
@@ -939,28 +999,135 @@ export class ProfessorAllocationService implements OnModuleInit {
       };
     });
 
+    if (importMode) {
+      const duplicateGroups = new Map<string, number[]>();
+      inputs.forEach((input, index) => {
+        const program = programLookup.get(text(input.program).toLowerCase());
+        const course = courseLookup.get(text(input.course).toLowerCase());
+        const yearLevel = text(input.year_level);
+        const section = text(input.section).toUpperCase();
+        const academicYear = text(input.academic_year);
+        const semester = text(input.semester).toLowerCase();
+        if (
+          !program ||
+          !course ||
+          !/^[1-4]$/.test(yearLevel) ||
+          !['A', 'B', 'C', 'D'].includes(section) ||
+          !/^(\d{4})-(\d{4})$/.test(academicYear) ||
+          !['1st', '2nd', 'summer'].includes(semester)
+        ) {
+          return;
+        }
+        const key = [
+          program.id,
+          course.id,
+          yearLevel,
+          section,
+          academicYear,
+          semester,
+        ].join('|');
+        duplicateGroups.set(key, [
+          ...(duplicateGroups.get(key) ?? []),
+          index + 1,
+        ]);
+      });
+      for (const indexes of duplicateGroups.values()) {
+        if (indexes.length < 2) continue;
+        for (const index of indexes) {
+          const row = results[index - 1];
+          row.errors.course = [
+            ...(row.errors.course ?? []),
+            'Multiple spreadsheet rows target the same allocation. Keep only one row for this program, course, year, section, and term.',
+          ];
+          row.normalized = undefined;
+        }
+      }
+    }
+
+    if (importMode) {
+      const matchCandidates = results.flatMap((result) =>
+        result.normalized
+          ? [{ ...result.normalized, row_index: result.index }]
+          : [],
+      );
+      if (matchCandidates.length) {
+        const existingMatches = await client.query(
+          `WITH candidates AS (
+             SELECT * FROM jsonb_to_recordset($1::jsonb) AS candidate(
+               program_id UUID, course_id UUID, year_level INTEGER,
+               section TEXT, academic_year TEXT, semester TEXT,
+               row_index INTEGER
+             )
+           )
+           SELECT candidates.row_index, pa.id
+             FROM candidates
+             JOIN professor_allocations pa
+               ON pa.program_id = candidates.program_id
+              AND pa.course_id = candidates.course_id
+              AND pa.year_level = candidates.year_level
+              AND pa.section = candidates.section
+              AND pa.academic_year = candidates.academic_year
+              AND pa.semester = candidates.semester
+           FOR UPDATE OF pa`,
+          [JSON.stringify(matchCandidates)],
+        );
+        const matchesByIndex = new Map<number, string[]>();
+        for (const match of existingMatches.rows) {
+          const index = Number(match.row_index);
+          matchesByIndex.set(index, [
+            ...(matchesByIndex.get(index) ?? []),
+            String(match.id),
+          ]);
+        }
+        for (const [index, matches] of matchesByIndex) {
+          const row = results[index - 1];
+          if (matches.length > 1) {
+            row.errors.course = [
+              ...(row.errors.course ?? []),
+              'Multiple existing allocations match this class and term. Resolve the duplicate records before importing.',
+            ];
+            row.normalized = undefined;
+          } else {
+            row.existing_id = matches[0];
+          }
+        }
+      }
+    }
+
     const candidates = results.flatMap((result) =>
       result.normalized
         ? [
             {
               ...result.normalized,
               index: result.index,
-              ignore_id: inputs[result.index - 1]?.id ?? null,
+              ignore_id: importMode
+                ? (result.existing_id ?? null)
+                : (inputs[result.index - 1]?.id ?? null),
             },
           ]
         : [],
     );
     const inputKeys = new Map<string, number[]>();
+    const courseByIndex = new Map(
+      candidates.map((candidate) => [candidate.index, candidate.course_id]),
+    );
     for (const candidate of candidates) {
       const key = uniqueKey(candidate);
       inputKeys.set(key, [...(inputKeys.get(key) ?? []), candidate.index]);
     }
     for (const indexes of inputKeys.values()) {
       if (indexes.length > 1) {
+        const duplicateCourses = new Set(
+          indexes.map((index) => courseByIndex.get(index)),
+        );
+        const message =
+          duplicateCourses.size === 1
+            ? 'Multiple spreadsheet rows target the same allocation. Keep only one row for this program, course, year, section, and term.'
+            : 'Only one course may be allocated to this program/year/section in an academic term.';
         for (const index of indexes) {
           results[index - 1].errors.course = [
             ...(results[index - 1].errors.course ?? []),
-            'Only one course may be allocated to this program/year/section in an academic term.',
+            message,
           ];
           results[index - 1].normalized = undefined;
         }
@@ -1043,8 +1210,7 @@ export class ProfessorAllocationService implements OnModuleInit {
     ) => {
       const row = results[rowIndex - 1];
       row.room_conflicts.push(detail);
-      row.errors.room = [...(row.errors.room ?? []), detail.message];
-      row.normalized = undefined;
+      row.warnings.push(detail.message);
     };
     const fileRoomConflicts = findFileRoomConflicts(
       candidates.map((candidate) => ({
@@ -1207,6 +1373,7 @@ export class ProfessorAllocationService implements OnModuleInit {
             ...(row.errors.schedules ?? []),
             row.schedule_conflicts[row.schedule_conflicts.length - 1].message,
           ];
+          row.normalized = undefined;
         }
         if (conflict.room_conflict) {
           addRoomConflict(Number(conflict.row_index), {
@@ -1219,13 +1386,21 @@ export class ProfessorAllocationService implements OnModuleInit {
             message: `Room ${conflict.candidate_room} is already used on ${day} ${formatRoomTimeRange(conflict.overlap_start, conflict.overlap_end)} by Prof. ${conflict.lastname} (${conflict.program_code} ${conflict.year_level}-${conflict.section}, ${conflict.course_code}).`,
           });
         }
-        row.normalized = undefined;
       }
     }
 
     const validCount = results.filter(
       (row) => row.normalized && !Object.keys(row.errors).length,
     ).length;
+    if (importMode) {
+      for (const row of results) {
+        row.action = Object.keys(row.errors).length
+          ? 'error'
+          : row.existing_id
+            ? 'edited'
+            : 'new';
+      }
+    }
     return {
       rows: results,
       validCount,

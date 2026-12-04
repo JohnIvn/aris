@@ -22,6 +22,7 @@ type AllocationRequest = FastifyRequest & { user: UserSession };
 type ImportBody = {
   rows: Parameters<ProfessorAllocationService['validate']>[0];
   import_only_valid?: boolean;
+  import_mode?: boolean;
 };
 type RoomAvailabilityBody = {
   academic_year: string;
@@ -95,7 +96,7 @@ export class ProfessorAllocationController {
     if (!Array.isArray(body?.rows)) {
       throw new BadRequestException('Allocation rows are required.');
     }
-    return this.service.validate(body.rows);
+    return this.service.validate(body.rows, body.import_mode === true);
   }
 
   @Post('import')

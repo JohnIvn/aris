@@ -7,11 +7,16 @@ import { AuthModule } from '../auth/auth.module';
 import { DatabaseModule } from '../database/database.module';
 import { LoggerModule } from '../logger/logger.module';
 import { AuditModule } from '../audit/audit.module';
+import { ProfessorAdminGuard } from './professor-admin.guard';
 
 @Module({
   imports: [AuthModule, DatabaseModule, LoggerModule, AuditModule],
   controllers: [ProfessorsController, ProfessorSubmissionsController],
-  providers: [ProfessorsService, ProfessorSubmissionsService],
+  providers: [
+    ProfessorsService,
+    ProfessorSubmissionsService,
+    ProfessorAdminGuard,
+  ],
   exports: [ProfessorsService, ProfessorSubmissionsService],
 })
 export class ProfessorsModule {}
