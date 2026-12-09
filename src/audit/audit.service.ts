@@ -107,24 +107,14 @@ export class AuditService {
   // --- LIST AUDIT LOGS ---
   async list(filters: ListAuditDto) {
     try {
-      // 1. Fetch approval stages (only the 4 canonical AR stages; the DTR
-      // rows duplicate the same labels and would double the pipeline)
+      // 1. Fetch active approval stages for the current approval flow
       const stagesRes = await this.client.query(`
-        SELECT id, stage_key, label, stage_order, is_active
+        SELECT id, stage_key, label, role_name, stage_order, document_type, color, is_final, is_active
           FROM approval_stages
-         WHERE stage_key LIKE 'AR-AP-STG-%'
-         ORDER BY stage_order ASC
+         WHERE deleted_at IS NULL
+           AND is_active = TRUE
+         ORDER BY stage_order ASC, document_type ASC
       `);
-      const stagesMap = new Map<
-        string,
-        { label: string; stage_order: number }
-      >();
-      stagesRes.rows.forEach((s) => {
-        stagesMap.set(s.stage_key, {
-          label: s.label,
-          stage_order: s.stage_order,
-        });
-      });
 
       // 2. Fetch accomplishment reports with joined faculty data
       const arRes = await this.client.query(`
@@ -680,6 +670,8 @@ export class AuditService {
           ast.is_active,
           (SELECT COUNT(*)::int FROM accomplishment_reports ar WHERE ar.approval_stage = ast.stage_key) AS report_count
         FROM approval_stages ast
+        WHERE ast.deleted_at IS NULL
+          AND ast.is_active = TRUE
         ORDER BY ast.document_type ASC, ast.stage_order ASC
       `);
       return SuccessHandler(
