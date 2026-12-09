@@ -98,11 +98,17 @@ export class ProfessorsService {
   async fetchProfessors() {
     try {
       const result = await this.databaseService.getClient().query(`
-        SELECT id, employee_id, username, firstname, middlename, lastname, email,
-               avatar_url, birthday, age, gender, position, department, provider,
-               is_banned, phone, address, created_at, updated_at
-          FROM user_professors
-         ORDER BY lastname ASC, firstname ASC, id ASC
+        SELECT up.id, up.employee_id, up.username, up.firstname, up.middlename, up.lastname, up.email,
+               up.avatar_url, up.birthday, up.age, up.gender, up.position, up.department, up.provider,
+               up.is_banned, up.phone, up.address, up.created_at, up.updated_at,
+               COALESCE(pa_counts.courses, 0)::int AS courses
+          FROM user_professors up
+          LEFT JOIN (
+            SELECT professor_id, COUNT(DISTINCT course_id)::int AS courses
+              FROM professor_allocations
+             GROUP BY professor_id
+          ) pa_counts ON pa_counts.professor_id = up.id
+         ORDER BY up.lastname ASC, up.firstname ASC, up.id ASC
       `);
       return SuccessHandler(
         'Successfully Fetched Professors',
