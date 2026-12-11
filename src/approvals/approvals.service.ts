@@ -127,6 +127,11 @@ export interface ApprovalRecordPayload {
   tasks?: string;
   notes?: string;
   attachment?: string;
+  exportFile?: {
+    name?: string;
+    mimetype?: string;
+    content?: string;
+  };
   reviewer: string;
   reviewedAt: string;
   remark: string;
@@ -1046,6 +1051,7 @@ export class ApprovalsService {
                   : 'Resubmitted with corrections. Pending review.'
                 : ar.remarks || undefined,
             attachment: payload?.attachment || ar.attachment_name || undefined,
+            exportFile: payload?.exportFile || undefined,
             reviewer,
             reviewedAt,
             remark: isDisapproved
