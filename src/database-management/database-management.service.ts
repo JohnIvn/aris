@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createClient } from '@supabase/supabase-js';
 import { DatabaseService } from '../database/database.service';
+import { ProfessorsService } from '../professors/professors.service';
 import { UserSession } from '../lib/data/interfaces';
 import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
+import { parseProfessorSqlInserts } from './professor-sql-parser';
 
 @Injectable()
 export class DatabaseManagementService
@@ -16,7 +18,10 @@ export class DatabaseManagementService
   private readonly bucket = 'backup';
   private scheduler?: NodeJS.Timeout;
 
-  constructor(private readonly databaseService: DatabaseService) {}
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly professorsService: ProfessorsService,
+  ) {}
 
   onModuleInit() {
     this.scheduler = setInterval(() => {
@@ -391,6 +396,20 @@ export class DatabaseManagementService
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     const index = Math.floor(Math.log(bytes) / Math.log(1024));
     return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 2)} ${units[index]}`;
+  }
+
+  async previewProfessorSql(sql: string) {
+    const parsedRows = parseProfessorSqlInserts(sql);
+    const validation = await this.professorsService.validateImport(parsedRows);
+    return {
+      rows: parsedRows.map(({ password: _password, ...publicRow }) => publicRow),
+      validation,
+    };
+  }
+
+  async importProfessorSql(sql: string, importOnlyValid: boolean) {
+    const parsedRows = parseProfessorSqlInserts(sql);
+    return this.professorsService.importProfessors(parsedRows, importOnlyValid);
   }
 
   private error(error: unknown) {
