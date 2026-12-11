@@ -22,6 +22,11 @@ export interface AuditRecordPayload {
   tasks?: string;
   notes?: string;
   attachment?: string;
+  exportFile?: {
+    name?: string;
+    mimetype?: string;
+    content?: string;
+  };
   reviewer: string;
   reviewedAt: string;
   remark: string;
@@ -446,6 +451,7 @@ export class AuditService {
             tasks: tasks || '—',
             notes: ar.remarks || undefined,
             attachment: payload?.attachment || ar.attachment_name || undefined,
+            exportFile: payload?.exportFile || undefined,
             reviewer,
             reviewedAt: `${formatDate(ar.updated_at || ar.created_at)} · ${formatTime(ar.updated_at || ar.created_at)}`,
             remark: remarkText,
