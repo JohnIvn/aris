@@ -67,8 +67,16 @@ export class CurriculumService {
         `),
         this.client.query(`
           SELECT c.*,
-                 (SELECT COUNT(*)::int FROM user_professors up WHERE up.department = c.department_name) AS professor_count
+                 COALESCE(pa_stats.professor_count, 0)::int AS professor_count,
+                 COALESCE(pa_stats.allocated_professor_ids, '{}') AS allocated_professor_ids
             FROM curriculum_courses c
+            LEFT JOIN (
+              SELECT course_id,
+                     COUNT(DISTINCT professor_id)::int AS professor_count,
+                     ARRAY_AGG(DISTINCT professor_id) AS allocated_professor_ids
+                FROM professor_allocations
+               GROUP BY course_id
+            ) pa_stats ON pa_stats.course_id = c.id
            ORDER BY c.code ASC
         `),
         this.client.query(`
@@ -1003,13 +1011,29 @@ export class CurriculumService {
     try {
       const query = dept
         ? `SELECT c.*,
-                  (SELECT COUNT(*)::int FROM user_professors up WHERE up.department = c.department_name) AS professor_count
+                  COALESCE(pa_stats.professor_count, 0)::int AS professor_count,
+                  COALESCE(pa_stats.allocated_professor_ids, '{}') AS allocated_professor_ids
              FROM curriculum_courses c
+             LEFT JOIN (
+               SELECT course_id,
+                      COUNT(DISTINCT professor_id)::int AS professor_count,
+                      ARRAY_AGG(DISTINCT professor_id) AS allocated_professor_ids
+                 FROM professor_allocations
+                GROUP BY course_id
+             ) pa_stats ON pa_stats.course_id = c.id
             WHERE c.department_name = $1
             ORDER BY c.code ASC`
         : `SELECT c.*,
-                  (SELECT COUNT(*)::int FROM user_professors up WHERE up.department = c.department_name) AS professor_count
+                  COALESCE(pa_stats.professor_count, 0)::int AS professor_count,
+                  COALESCE(pa_stats.allocated_professor_ids, '{}') AS allocated_professor_ids
              FROM curriculum_courses c
+             LEFT JOIN (
+               SELECT course_id,
+                      COUNT(DISTINCT professor_id)::int AS professor_count,
+                      ARRAY_AGG(DISTINCT professor_id) AS allocated_professor_ids
+                 FROM professor_allocations
+                GROUP BY course_id
+             ) pa_stats ON pa_stats.course_id = c.id
             ORDER BY c.code ASC`;
       const params = dept ? [dept] : [];
       const result = await this.client.query(query, params);

@@ -22,6 +22,11 @@ export interface AuditRecordPayload {
   tasks?: string;
   notes?: string;
   attachment?: string;
+  exportFile?: {
+    name?: string;
+    mimetype?: string;
+    content?: string;
+  };
   reviewer: string;
   reviewedAt: string;
   remark: string;
@@ -107,24 +112,14 @@ export class AuditService {
   // --- LIST AUDIT LOGS ---
   async list(filters: ListAuditDto) {
     try {
-      // 1. Fetch approval stages (only the 4 canonical AR stages; the DTR
-      // rows duplicate the same labels and would double the pipeline)
+      // 1. Fetch active approval stages for the current approval flow
       const stagesRes = await this.client.query(`
-        SELECT id, stage_key, label, stage_order, is_active
+        SELECT id, stage_key, label, role_name, stage_order, document_type, color, is_final, is_active
           FROM approval_stages
-         WHERE stage_key LIKE 'AR-AP-STG-%'
-         ORDER BY stage_order ASC
+         WHERE deleted_at IS NULL
+           AND is_active = TRUE
+         ORDER BY stage_order ASC, document_type ASC
       `);
-      const stagesMap = new Map<
-        string,
-        { label: string; stage_order: number }
-      >();
-      stagesRes.rows.forEach((s) => {
-        stagesMap.set(s.stage_key, {
-          label: s.label,
-          stage_order: s.stage_order,
-        });
-      });
 
       // 2. Fetch accomplishment reports with joined faculty data
       const arRes = await this.client.query(`
@@ -344,7 +339,8 @@ export class AuditService {
         const periodStr = `${formatDate(ar.period_start)} – ${formatDate(ar.period_end)}`;
         const refStr = `AR-${ar.faculty_no || '000'}-${ar.id.slice(0, 8).toUpperCase()}`;
 
-        const { stages: arStages, isPastFlow: arIsPastFlow } = resolveItemStages(ar.workflow_snapshot, 'AR');
+        const { stages: arStages, isPastFlow: arIsPastFlow } =
+          resolveItemStages(ar.workflow_snapshot, 'AR');
         let currentStageIndex = arStages.findIndex(
           (s) => s.stage_key === ar.approval_stage,
         );
@@ -355,16 +351,22 @@ export class AuditService {
         }
         if (currentStageIndex === -1 && ar.approval_stage) {
           currentStageIndex = arStages.findIndex(
-            (s) => s.label.toLowerCase() === ar.approval_stage.toLowerCase() ||
-                   s.role_name?.toLowerCase() === ar.approval_stage.toLowerCase(),
+            (s) =>
+              s.label.toLowerCase() === ar.approval_stage.toLowerCase() ||
+              s.role_name?.toLowerCase() === ar.approval_stage.toLowerCase(),
           );
         }
         if (currentStageIndex === -1) currentStageIndex = 0;
 
         const currentStageObj = arStages[currentStageIndex] || arStages[0];
-        const stageLabel = currentStageObj?.label || ar.stage_label || 'Checker';
-        const stageRole = currentStageObj?.role_name || currentStageObj?.label || 'Checker';
-        const isFinalStage = Boolean(currentStageObj?.is_final || currentStageIndex === arStages.length - 1);
+        const stageLabel =
+          currentStageObj?.label || ar.stage_label || 'Checker';
+        const stageRole =
+          currentStageObj?.role_name || currentStageObj?.label || 'Checker';
+        const isFinalStage = Boolean(
+          currentStageObj?.is_final ||
+          currentStageIndex === arStages.length - 1,
+        );
 
         // Determine result and action
         let result: 'Approved' | 'Rejected' | 'Pending' = 'Pending';
@@ -382,7 +384,12 @@ export class AuditService {
         if (isDisapproved) {
           result = 'Rejected';
           action = 'AR rejected · Returned for correction';
-        } else if (isFinalStage && (ar.payroll_availability || ar.payroll_received || ar.submission_status === 'approved')) {
+        } else if (
+          isFinalStage &&
+          (ar.payroll_availability ||
+            ar.payroll_received ||
+            ar.submission_status === 'approved')
+        ) {
           result = 'Approved';
           action = ar.payroll_received
             ? 'AR approved · Payroll received'
@@ -444,6 +451,7 @@ export class AuditService {
             tasks: tasks || '—',
             notes: ar.remarks || undefined,
             attachment: payload?.attachment || ar.attachment_name || undefined,
+            exportFile: payload?.exportFile || undefined,
             reviewer,
             reviewedAt: `${formatDate(ar.updated_at || ar.created_at)} · ${formatTime(ar.updated_at || ar.created_at)}`,
             remark: remarkText,
@@ -490,27 +498,35 @@ export class AuditService {
           },
         ];
 
-        const { stages: dtrStages, isPastFlow: dtrIsPastFlow } = resolveItemStages(first.workflow_snapshot, 'DTR');
+        const { stages: dtrStages, isPastFlow: dtrIsPastFlow } =
+          resolveItemStages(first.workflow_snapshot, 'DTR');
         let currentStageIndex = dtrStages.findIndex(
           (s) => s.stage_key === first.approval_stage,
         );
         if (currentStageIndex === -1 && first.dtr_current_stage) {
           currentStageIndex = dtrStages.findIndex(
-            (s) => s.label.toLowerCase() === first.dtr_current_stage.toLowerCase(),
+            (s) =>
+              s.label.toLowerCase() === first.dtr_current_stage.toLowerCase(),
           );
         }
         if (currentStageIndex === -1 && first.approval_stage) {
           currentStageIndex = dtrStages.findIndex(
-            (s) => s.label.toLowerCase() === first.approval_stage.toLowerCase() ||
-                   s.role_name?.toLowerCase() === first.approval_stage.toLowerCase(),
+            (s) =>
+              s.label.toLowerCase() === first.approval_stage.toLowerCase() ||
+              s.role_name?.toLowerCase() === first.approval_stage.toLowerCase(),
           );
         }
         if (currentStageIndex === -1) currentStageIndex = 0;
 
         const currentStageObj = dtrStages[currentStageIndex] || dtrStages[0];
-        const stageLabel = currentStageObj?.label || first.stage_label || 'Checker';
-        const stageRole = currentStageObj?.role_name || currentStageObj?.label || 'Checker';
-        const isFinalStage = Boolean(currentStageObj?.is_final || currentStageIndex === dtrStages.length - 1);
+        const stageLabel =
+          currentStageObj?.label || first.stage_label || 'Checker';
+        const stageRole =
+          currentStageObj?.role_name || currentStageObj?.label || 'Checker';
+        const isFinalStage = Boolean(
+          currentStageObj?.is_final ||
+          currentStageIndex === dtrStages.length - 1,
+        );
 
         const submissionStatus = String(
           first.submission_status || '',
@@ -525,7 +541,10 @@ export class AuditService {
         ) {
           result = 'Rejected';
           action = 'DTR rejected · Returned for correction';
-        } else if (submissionStatus === 'approved' || (isFinalStage && submissionStatus !== 'pending')) {
+        } else if (
+          submissionStatus === 'approved' ||
+          (isFinalStage && submissionStatus !== 'pending')
+        ) {
           result = 'Approved';
           action = `DTR approved · ${stageLabel} validation complete`;
         } else if (isFinalStage) {
@@ -657,6 +676,8 @@ export class AuditService {
           ast.is_active,
           (SELECT COUNT(*)::int FROM accomplishment_reports ar WHERE ar.approval_stage = ast.stage_key) AS report_count
         FROM approval_stages ast
+        WHERE ast.deleted_at IS NULL
+          AND ast.is_active = TRUE
         ORDER BY ast.document_type ASC, ast.stage_order ASC
       `);
       return SuccessHandler(

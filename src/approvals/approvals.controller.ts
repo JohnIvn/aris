@@ -31,15 +31,18 @@ export class ApprovalsController {
   }
 
   @Get('stages')
-  getStages(@Query('document_type') documentType?: string) {
-    return this.approvalsService.getStages(documentType);
+  getStages(
+    @Query('document_type') documentType?: string,
+    @Query('include_deleted') includeDeleted?: string,
+  ) {
+    return this.approvalsService.getStages(
+      documentType,
+      includeDeleted === 'true',
+    );
   }
 
   @Post('stages')
-  createStage(
-    @CurrentUser() user: UserSession,
-    @Body() dto: CreateStageDto,
-  ) {
+  createStage(@CurrentUser() user: UserSession, @Body() dto: CreateStageDto) {
     return this.approvalsService.createStage(user, dto);
   }
 
@@ -66,11 +69,13 @@ export class ApprovalsController {
   }
 
   @Delete('stages/:id')
-  deleteStage(
-    @CurrentUser() user: UserSession,
-    @Param('id') id: string,
-  ) {
+  deleteStage(@CurrentUser() user: UserSession, @Param('id') id: string) {
     return this.approvalsService.deleteStage(user, id);
+  }
+
+  @Post('stages/:id/restore')
+  restoreStage(@CurrentUser() user: UserSession, @Param('id') id: string) {
+    return this.approvalsService.restoreStage(user, id);
   }
 
   @Put()

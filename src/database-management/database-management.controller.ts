@@ -48,4 +48,21 @@ export class DatabaseManagementController {
   restoreLogs() {
     return this.service.restoreLogs();
   }
+
+  @Post('professors-sql/preview')
+  previewProfessorSql(@Body() body: { sql?: unknown }) {
+    return this.service.previewProfessorSql(
+      typeof body?.sql === 'string' ? body.sql : '',
+    );
+  }
+
+  @Post('professors-sql/import')
+  importProfessorSql(
+    @Body() body: { sql?: unknown; import_only_valid?: unknown },
+  ) {
+    return this.service.importProfessorSql(
+      typeof body?.sql === 'string' ? body.sql : '',
+      body?.import_only_valid === true,
+    );
+  }
 }

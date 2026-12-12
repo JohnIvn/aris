@@ -25,6 +25,7 @@ import { ApprovalsModule } from './approvals/approvals.module';
 import { BiometricsModule } from './biometrics/biometrics.module';
 import { OTAModule } from './ota/ota.module';
 import { AdminModule } from './admin/admin.module';
+import { ProfessorAllocationModule } from './professor-allocation/professor-allocation.module';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { AdminModule } from './admin/admin.module';
     BiometricsModule,
     OTAModule,
     AdminModule,
+    ProfessorAllocationModule,
   ],
   controllers: [AppController],
   providers: [AppService],

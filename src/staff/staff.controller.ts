@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -8,13 +9,20 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { Roles } from '../lib/decorators/roles.decorator';
 import { JwtCookieGuard } from '../lib/guards/jwt.guard';
+import { StaffAdminGuard } from './staff-admin.guard';
 import {
   CreateStaffDto,
   UpdateStaffDto,
   UpdateStaffStatusDto,
 } from './staff.dto';
 import { StaffService } from './staff.service';
+
+type StaffImportBody = {
+  rows: unknown[];
+  import_only_valid?: boolean;
+};
 
 @Controller('staff')
 @UseGuards(JwtCookieGuard)
@@ -34,6 +42,29 @@ export class StaffController {
   @Post()
   create(@Body() data: CreateStaffDto) {
     return this.staffService.create(data);
+  }
+
+  @Post('validate-import')
+  @Roles('admin')
+  @UseGuards(StaffAdminGuard)
+  validateImport(@Body() body: StaffImportBody) {
+    if (!Array.isArray(body?.rows)) {
+      throw new BadRequestException('Staff rows are required.');
+    }
+    return this.staffService.validateImport(body.rows);
+  }
+
+  @Post('import')
+  @Roles('admin')
+  @UseGuards(StaffAdminGuard)
+  importStaff(@Body() body: StaffImportBody) {
+    if (!Array.isArray(body?.rows)) {
+      throw new BadRequestException('Staff rows are required.');
+    }
+    return this.staffService.importStaff(
+      body.rows,
+      body.import_only_valid === true,
+    );
   }
 
   @Patch(':id')
