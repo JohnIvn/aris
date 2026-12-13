@@ -15,7 +15,7 @@ import chalk from 'chalk';
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter(),
+    new FastifyAdapter({ bodyLimit: 40 * 1024 * 1024 }),
   );
   await app.register(cookie);
   await app.register(compress, {
