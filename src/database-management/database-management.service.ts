@@ -402,7 +402,10 @@ export class DatabaseManagementService
     const parsedRows = parseProfessorSqlInserts(sql);
     const validation = await this.professorsService.validateImport(parsedRows);
     return {
-      rows: parsedRows.map(({ password: _password, ...publicRow }) => publicRow),
+      rows: parsedRows.map(({ password: _password, ...publicRow }) => {
+        void _password;
+        return publicRow;
+      }),
       validation,
     };
   }

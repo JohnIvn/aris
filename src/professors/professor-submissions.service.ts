@@ -1094,7 +1094,11 @@ export class ProfessorSubmissionsService {
     try {
       const prof = await this.resolveProfessor(user, emailQuery);
       if (!prof) {
-        return SuccessHandler('Professor courses fetched successfully', 200, []);
+        return SuccessHandler(
+          'Professor courses fetched successfully',
+          200,
+          [],
+        );
       }
 
       const query = `

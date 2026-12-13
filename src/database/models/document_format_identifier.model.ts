@@ -1,4 +1,3 @@
-
 import { Pool } from 'pg';
 
 export default async function createDocumentFormatIdentifierModel(

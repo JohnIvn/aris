@@ -30,10 +30,7 @@ const ALLOWED_COLUMNS = new Set([
   'address',
 ]);
 
-const ALLOWED_TABLES = new Set([
-  'user_professors',
-  'public.user_professors',
-]);
+const ALLOWED_TABLES = new Set(['user_professors', 'public.user_professors']);
 
 function stripSqlComments(sql: string): string {
   let result = '';
@@ -144,7 +141,11 @@ function normalizeIdentifier(raw: string): string {
     .split('.')
     .map((part) => {
       const trimmed = part.trim();
-      if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+      if (
+        trimmed.startsWith('"') &&
+        trimmed.endsWith('"') &&
+        trimmed.length >= 2
+      ) {
         return trimmed.slice(1, -1).replace(/""/g, '"').toLowerCase();
       }
       return trimmed.toLowerCase();
@@ -187,7 +188,9 @@ function findMatchingParen(input: string, openIndex: number): number {
     }
   }
 
-  throw new BadRequestException('Unbalanced parentheses in SQL INSERT statement.');
+  throw new BadRequestException(
+    'Unbalanced parentheses in SQL INSERT statement.',
+  );
 }
 
 function splitTopLevelComma(input: string): string[] {
@@ -270,7 +273,9 @@ function parseSqlLiteral(raw: string): string {
 
 export function parseProfessorSqlInserts(sql: string): ParsedProfessorSqlRow[] {
   if (typeof sql !== 'string' || !sql.trim()) {
-    throw new BadRequestException('Provide a SQL script containing INSERT INTO user_professors statements.');
+    throw new BadRequestException(
+      'Provide a SQL script containing INSERT INTO user_professors statements.',
+    );
   }
 
   const cleaned = stripSqlComments(sql);
@@ -304,7 +309,9 @@ export function parseProfessorSqlInserts(sql: string): ParsedProfessorSqlRow[] {
       statement.slice(colOpenIndex + 1, colCloseIndex),
     );
     if (rawColumns.length === 0) {
-      throw new BadRequestException('INSERT statement must specify at least one column.');
+      throw new BadRequestException(
+        'INSERT statement must specify at least one column.',
+      );
     }
 
     const columns = rawColumns.map((col) => normalizeIdentifier(col));
@@ -383,7 +390,9 @@ export function parseProfessorSqlInserts(sql: string): ParsedProfessorSqlRow[] {
   }
 
   if (rows.length === 0 || rows.length > 100) {
-    throw new BadRequestException('SQL script must contain between 1 and 100 professor rows.');
+    throw new BadRequestException(
+      'SQL script must contain between 1 and 100 professor rows.',
+    );
   }
 
   return rows;
