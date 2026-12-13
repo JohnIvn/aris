@@ -327,6 +327,33 @@ export class BiometricsService {
     }
   }
 
+  async getMyAuthenticatorFingerprint(user: UserSession) {
+    try {
+      const col = await this.resolveUserColumn(user.id);
+      const result = await this.db.query<{
+        authenticator_tag: string | null;
+        authenticator_fingerprint: string | null;
+      }>(
+        `SELECT authenticator_tag, authenticator_fingerprint
+         FROM dtr_biometrics
+         WHERE ${col} = $1
+         LIMIT 1`,
+        [user.id],
+      );
+      const registration = result.rows[0];
+      return SuccessHandler(
+        'Successfully fetched your authenticator registration',
+        200,
+        registration ?? {
+          authenticator_tag: null,
+          authenticator_fingerprint: null,
+        },
+      );
+    } catch (error) {
+      return this.toError(error);
+    }
+  }
+
   async getEnrolledBiometrics() {
     try {
       const result = await this.db.query(`

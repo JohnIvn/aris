@@ -35,6 +35,11 @@ export class BiometricsController {
     return this.biometricsService.getEnrolledBiometrics();
   }
 
+  @Get('me')
+  getMyAuthenticatorFingerprint(@CurrentUser() user: UserSession) {
+    return this.biometricsService.getMyAuthenticatorFingerprint(user);
+  }
+
   @Get('slots')
   getSlotSummary() {
     return this.biometricsService.getSlotSummary();
