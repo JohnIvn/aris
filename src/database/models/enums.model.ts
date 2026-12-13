@@ -121,13 +121,6 @@ export async function createEnumTypes(client: Pool) {
 
   await client.query(`
     DO $$ BEGIN
-      CREATE TYPE ticket_priority AS ENUM ('low', 'normal', 'high', 'urgent');
-    EXCEPTION WHEN duplicate_object THEN NULL;
-    END $$;
-  `);
-
-  await client.query(`
-    DO $$ BEGIN
       CREATE TYPE support_channel_kind AS ENUM ('email', 'phone', 'chat', 'walk_in');
     EXCEPTION WHEN duplicate_object THEN NULL;
     END $$;

@@ -18,7 +18,6 @@ type TicketRow = {
   opened_by: string;
   subject: string;
   description: string | null;
-  priority: string;
   status: string;
   assigned_to: string | null;
   opened_at: Date;
@@ -65,11 +64,11 @@ export class SupportService {
     const result = await client.query<TicketRow>(
       `
         INSERT INTO support_tickets
-          (ticket_code, opened_by, subject, description, priority)
+          (ticket_code, opened_by, subject, description)
         VALUES (
           CONCAT('ARIS-', TO_CHAR(NOW(), 'YYYYMMDDHH24MISS'), '-',
             SUBSTRING(REPLACE(gen_random_uuid()::text, '-', ''), 1, 6)),
-          $1, $2, $3, COALESCE($4::ticket_priority, 'normal')
+          $1, $2, $3
         )
         RETURNING *,
           COALESCE((
@@ -87,7 +86,6 @@ export class SupportService {
         user.id,
         dto.subject.trim(),
         dto.description.trim(),
-        dto.priority ?? null,
       ],
     );
     return this.toTicket(result.rows[0]);
@@ -108,8 +106,7 @@ export class SupportService {
       `
         UPDATE support_tickets
         SET status = COALESCE($2::ticket_status, status),
-            priority = COALESCE($3::ticket_priority, priority),
-            assigned_to = COALESCE($4::uuid, assigned_to),
+            assigned_to = COALESCE($3::uuid, assigned_to),
             resolved_at = CASE
               WHEN $2 IN ('resolved', 'closed') THEN COALESCE(resolved_at, NOW())
               ELSE NULL
@@ -130,7 +127,6 @@ export class SupportService {
       [
         ticketId,
         dto.status ?? null,
-        dto.priority ?? null,
         dto.assignedTo ?? null,
       ],
     );
@@ -320,7 +316,6 @@ export class SupportService {
       code: ticket.ticket_code,
       title: ticket.subject,
       requester: ticket.requester,
-      priority: this.titleCase(ticket.priority),
       status: this.titleCase(
         ticket.status === 'in_progress' ? 'In Progress' : ticket.status,
       ),

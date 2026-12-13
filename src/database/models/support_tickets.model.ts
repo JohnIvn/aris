@@ -9,7 +9,6 @@ export async function createSupportTickets(client: Pool) {
       subject TEXT NOT NULL,
       description TEXT,
       channel_id UUID REFERENCES support_channels(id) ON DELETE SET NULL,
-      priority ticket_priority DEFAULT 'normal',
       status ticket_status DEFAULT 'open',
       assigned_to UUID,
       related_report_id UUID REFERENCES accomplishment_reports(id) ON DELETE SET NULL,
@@ -22,6 +21,9 @@ export async function createSupportTickets(client: Pool) {
 
     CREATE INDEX IF NOT EXISTS idx_support_tickets_opened_by
     ON support_tickets (opened_by);
+
+    ALTER TABLE support_tickets DROP COLUMN IF EXISTS priority;
+    DROP TYPE IF EXISTS ticket_priority;
 
     CREATE TABLE IF NOT EXISTS support_ticket_messages (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

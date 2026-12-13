@@ -18,10 +18,6 @@ export class CreateSupportTicketDto {
   @MinLength(1)
   @MaxLength(5000)
   description!: string;
-
-  @IsOptional()
-  @IsIn(['low', 'normal', 'high', 'urgent'])
-  priority?: 'low' | 'normal' | 'high' | 'urgent';
 }
 
 export class CreateTicketMessageDto {
@@ -35,10 +31,6 @@ export class UpdateSupportTicketDto {
   @IsOptional()
   @IsIn(['open', 'in_progress', 'resolved', 'closed'])
   status?: 'open' | 'in_progress' | 'resolved' | 'closed';
-
-  @IsOptional()
-  @IsIn(['low', 'normal', 'high', 'urgent'])
-  priority?: 'low' | 'normal' | 'high' | 'urgent';
 
   @IsOptional()
   @IsUUID()
