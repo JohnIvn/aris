@@ -26,6 +26,85 @@ export class CurriculumService {
     return this.databaseService.getClient();
   }
 
+  // --- FORM OPTIONS (Campuses, Years, Sections) ---
+  async getFormOptions() {
+    const defaultCampuses = ['CONGRESS', 'SOUTH', 'CAMARIN', 'BAGONG SILANG'];
+    const defaultYears = ['1', '2', '3', '4'];
+    const defaultSections = ['A', 'B', 'C', 'D'];
+
+    try {
+      const settingRes = await this.client.query<{ setting_value: string }>(
+        `SELECT setting_value FROM system_settings WHERE setting_key = 'curriculum_options' LIMIT 1`,
+      );
+      if (settingRes.rows[0]?.setting_value) {
+        const parsed = JSON.parse(settingRes.rows[0].setting_value) as {
+          campuses?: unknown;
+          years?: unknown;
+          sections?: unknown;
+        };
+        const campuses = Array.isArray(parsed.campuses)
+          ? parsed.campuses.map(String).filter(Boolean)
+          : defaultCampuses;
+        const years = Array.isArray(parsed.years)
+          ? parsed.years.map(String).filter(Boolean)
+          : defaultYears;
+        const sections = Array.isArray(parsed.sections)
+          ? parsed.sections.map(String).filter(Boolean)
+          : defaultSections;
+        return SuccessHandler('Curriculum options fetched', 200, {
+          campuses: campuses.length ? campuses : defaultCampuses,
+          years: years.length ? years : defaultYears,
+          sections: sections.length ? sections : defaultSections,
+        });
+      }
+
+      const [campusRes, yearRes, sectionRes] = await Promise.all([
+        this.client.query<{ value: string }>(
+          `SELECT DISTINCT UPPER(TRIM(campus)) AS value
+             FROM report_entries
+            WHERE campus IS NOT NULL AND TRIM(campus) <> ''
+            ORDER BY value ASC`,
+        ),
+        this.client.query<{ value: string }>(
+          `SELECT DISTINCT TRIM(year::text) AS value
+             FROM report_entries
+            WHERE year IS NOT NULL AND TRIM(year::text) <> ''
+            ORDER BY value ASC`,
+        ),
+        this.client.query<{ value: string }>(
+          `SELECT DISTINCT UPPER(TRIM(section)) AS value
+             FROM report_entries
+            WHERE section IS NOT NULL AND TRIM(section) <> ''
+            ORDER BY value ASC`,
+        ),
+      ]);
+
+      const mergeUnique = (defaults: string[], extra: string[]) =>
+        Array.from(new Set([...defaults, ...extra]));
+
+      return SuccessHandler('Curriculum options fetched', 200, {
+        campuses: mergeUnique(
+          defaultCampuses,
+          campusRes.rows.map((r) => r.value),
+        ),
+        years: mergeUnique(
+          defaultYears,
+          yearRes.rows.map((r) => r.value),
+        ),
+        sections: mergeUnique(
+          defaultSections,
+          sectionRes.rows.map((r) => r.value),
+        ),
+      });
+    } catch {
+      return SuccessHandler('Curriculum options fetched', 200, {
+        campuses: defaultCampuses,
+        years: defaultYears,
+        sections: defaultSections,
+      });
+    }
+  }
+
   // --- OVERVIEW ---
   async getOverview() {
     try {

@@ -89,12 +89,16 @@ export class UserSettingsService {
     try {
       const result = await this.db.query(
         `SELECT id, employee_id, username, firstname, middlename, lastname, email, avatar_url, position, department,
-                phone, address, provider, created_at
+                phone, address, provider, is_banned, created_at
          FROM ${this.table(user)} WHERE id = $1`,
         [user.id],
       );
       if (!result.rows[0]) return this.invalid('User profile not found', 404);
-      return result.rows[0];
+      const row = result.rows[0];
+      return {
+        ...row,
+        status: row.is_banned ? 'Inactive' : 'Active',
+      };
     } catch (error) {
       return this.error(error);
     }

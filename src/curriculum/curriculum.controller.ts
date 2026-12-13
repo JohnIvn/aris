@@ -34,6 +34,11 @@ export class CurriculumController {
     return this.curriculumService.getOverview();
   }
 
+  @Get('options')
+  getFormOptions() {
+    return this.curriculumService.getFormOptions();
+  }
+
   // --- COLLEGES ---
   @Get('colleges')
   listColleges(@Query('active') active?: string) {
