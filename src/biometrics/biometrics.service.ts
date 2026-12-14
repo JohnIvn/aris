@@ -231,8 +231,8 @@ export class BiometricsService {
   }
 
   /**
-   * Admin: authenticators.is_registered -> false, and every dtr_biometrics row bound to
-   * this tag loses its tag + fingerprint. DTR history is untouched.
+   * Admin: mark the authenticator unregistered and clear its fingerprint fields from
+   * linked user rows. User accounts and DTR history are untouched.
    * The sensor itself is emptied separately by the app (device command `clear_templates`).
    */
   async clearAuthenticator(data: ClearAuthenticatorDto) {
@@ -254,7 +254,11 @@ export class BiometricsService {
 
       const cleared = await client.query(
         `UPDATE dtr_biometrics
-         SET authenticator_tag = NULL, authenticator_fingerprint = NULL, updated_at = NOW()
+         SET authenticator_tag = NULL,
+             authenticator_fingerprint = NULL,
+             biometrics_id = NULL,
+             biometrics_fingerprint = NULL,
+             updated_at = NOW()
          WHERE authenticator_tag = $1`,
         [data.authenticator_tag],
       );
@@ -293,7 +297,8 @@ export class BiometricsService {
         authenticator_fingerprint: string | null;
       }>(
         `SELECT biometrics_id, authenticator_fingerprint
-         FROM dtr_biometrics`,
+         FROM dtr_biometrics
+         WHERE authenticator_tag IS NOT NULL`,
       );
 
       const occupiedSet = new Set<number>();
@@ -387,6 +392,8 @@ export class BiometricsService {
         FROM dtr_biometrics b
         LEFT JOIN user_professors p ON b.professor_id = p.id
         LEFT JOIN user_staffs s ON b.staff_id = s.id
+        WHERE b.authenticator_tag IS NOT NULL
+          AND b.biometrics_id IS NOT NULL
         ORDER BY b.created_at DESC
       `);
 

@@ -55,7 +55,7 @@ export class BiometricsController {
     @Req() req: AuthedRequest,
     @Body() data: ClearAuthenticatorDto,
   ) {
-    if (req.user.role !== 'administrator') {
+    if (req.user.role !== 'admin') {
       throw new ForbiddenException('Administrator access required');
     }
     return this.biometricsService.clearAuthenticator(data);
