@@ -227,8 +227,8 @@ export class ProfessorSubmissionsService {
           'A signed-in faculty member and an AR are required.',
         );
       const identity = await client.query(
-        `SELECT id, employee_id FROM user_professors WHERE id = $1
-         UNION ALL SELECT id, employee_id FROM user_staffs WHERE id = $1 LIMIT 1`,
+        `SELECT id, employee_id, default_campus FROM user_professors WHERE id = $1
+         UNION ALL SELECT id, employee_id, NULL FROM user_staffs WHERE id = $1 LIMIT 1`,
         [user.id],
       );
       const prof = identity.rows[0];
@@ -512,7 +512,7 @@ export class ProfessorSubmissionsService {
               const unitVal = parseInt(row[2], 10) || 0;
               const day = String(row[3] || '');
               const timeStr = String(row[4] || '');
-              const campusVal = parseCampus(String(row[5] || ''));
+              const campusVal = parseCampus(String(row[5] || '').trim() || prof.default_campus);
 
               const days = day
                 .split('|')

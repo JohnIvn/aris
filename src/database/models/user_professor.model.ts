@@ -25,5 +25,6 @@ export async function createUserProfessors(client: Pool) {
       created_at TIMESTAMP DEFAULT NOW(),
       updated_at TIMESTAMP DEFAULT NOW()
     );
+    ALTER TABLE user_professors ADD COLUMN IF NOT EXISTS default_campus campuses NOT NULL DEFAULT 'congress';
   `);
 }

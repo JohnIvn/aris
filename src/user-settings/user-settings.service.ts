@@ -90,6 +90,7 @@ export class UserSettingsService {
       const result = await this.db.query(
         `SELECT id, employee_id, username, firstname, middlename, lastname, email, avatar_url, position, department,
                 phone, address, provider, is_banned, created_at
+                ${user.role === 'professor' ? ', UPPER(default_campus::text) AS default_campus' : ''}
          FROM ${this.table(user)} WHERE id = $1`,
         [user.id],
       );
@@ -141,6 +142,7 @@ export class UserSettingsService {
         }
       }
 
+      let campusClause = '';
       let usernameClause = '';
       let passwordClause = '';
       const params: any[] = [
@@ -156,6 +158,15 @@ export class UserSettingsService {
       if (rawUsername) {
         params.push(rawUsername);
         usernameClause = `, username = $${params.length}`;
+      }
+
+      if (user.role === 'professor' && data.default_campus !== undefined) {
+        const campus = this.text(data.default_campus).toLowerCase();
+        if (!['congress', 'south', 'camarin', 'bagong silang'].includes(campus)) {
+          return this.invalid('Choose a valid default campus');
+        }
+        params.push(campus);
+        campusClause = `, default_campus = $${params.length}`;
       }
 
       if (password && password.length >= 8) {
@@ -175,10 +186,12 @@ export class UserSettingsService {
              address = $6,
              department = $7
              ${usernameClause}
+             ${campusClause}
              ${passwordClause},
              updated_at = NOW()
          WHERE id = $${params.length}
-         RETURNING id, employee_id, username, firstname, middlename, lastname, email, avatar_url, position, department, phone, address, provider`,
+         RETURNING id, employee_id, username, firstname, middlename, lastname, email, avatar_url, position, department, phone, address, provider
+                   ${user.role === 'professor' ? ', UPPER(default_campus::text) AS default_campus' : ''}`,
         params,
       );
       if (!result.rows[0]) return this.invalid('User profile not found', 404);
