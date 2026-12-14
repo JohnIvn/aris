@@ -2,7 +2,6 @@ import { Pool } from 'pg';
 import { UserData } from '../data/auth.interface';
 import { UserSession } from '../data/interfaces';
 import { USER_ROLES, USER_ROLE_TABLES, type UserRoles } from '../data/types';
-import { ErrorHandler } from './handlers';
 
 export function isSessionCookie(value: unknown): value is UserSession {
   if (typeof value !== 'object' || value === null) return false;
@@ -26,49 +25,26 @@ export function parseCookieHeader(header: string): Record<string, string> {
   );
 }
 
-/**
- * Builds a UNION ALL over the three role tables so a user can be looked up
- * without knowing which table they live in. Each table is tagged with its
- * own role so the caller always gets back a discriminated row.
- */
-function roleUnion(): string {
-  return USER_ROLES.map(
-    (role) =>
-      `SELECT *, '${role}'::text AS role FROM ${USER_ROLE_TABLES[role]}`,
-  ).join('\n            UNION ALL\n            ');
-}
-
 async function findUser(
   client: Pool,
   column: 'email' | 'username' | 'id',
   value: string,
   role?: UserRoles,
 ): Promise<UserData | undefined> {
-  try {
-    const union = role
-      ? `SELECT *, '${role}'::text AS role FROM ${USER_ROLE_TABLES[role]}`
-      : roleUnion();
-
-    const whereClause =
-      column === 'id' ? 'id = $1' : `LOWER(${column}) = LOWER($1)`;
-
-    const user = await client.query(
-      `
-            SELECT * FROM (
-            ${union}
-            ) AS members
-            WHERE ${whereClause}
-            LIMIT 1`,
-      [value ? value.trim() : null],
+  const key = value?.trim();
+  if (!key) return undefined;
+  const predicate = column === 'id' ? 'id = $1' : `LOWER(${column}) = LOWER($1)`;
+  // Role tables have different profile columns. Read the matching row in its native shape.
+  for (const memberRole of USER_ROLES) {
+    if (role && memberRole !== role) continue;
+    const result = await client.query<UserData>(
+      `SELECT *, '${memberRole}'::text AS role FROM ${USER_ROLE_TABLES[memberRole]}
+        WHERE ${predicate} LIMIT 1`,
+      [key],
     );
-
-    return user.rows[0] as UserData | undefined;
-  } catch (error) {
-    if (error instanceof Error) {
-      ErrorHandler(error.message, 500, error);
-    }
-    ErrorHandler('Server Error', 500, 'Unknown Error');
+    if (result.rows.length) return result.rows[0];
   }
+  return undefined;
 }
 
 export function getUserByEmail(

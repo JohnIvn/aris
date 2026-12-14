@@ -463,7 +463,7 @@ export class ReportsService {
     limit: number,
   ) {
     try {
-      const user_data = await getUserById(this.db, user.id);
+      const user_data = await getUserById(this.db, user.id, user.role);
 
       if (!user_data) {
         return ErrorHandler('Failed to fetch user data', 404);
@@ -669,7 +669,7 @@ export class ReportsService {
 
   async setPayrollReceived(report_id: string, user: UserSession) {
     try {
-      const user_data = await getUserById(this.db, user.id);
+      const user_data = await getUserById(this.db, user.id, user.role);
 
       if (!user_data) {
         return ErrorHandler('Failed to fetch user data', 404);
