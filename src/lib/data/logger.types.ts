@@ -9,6 +9,7 @@ export type AdminAction = (typeof ADMIN_ACTION)[number];
 export const USER_ACTION = [
   'create_report',
   'update_report',
+  'update_dtr_submission',
   'delete_report',
   'create_report_entry',
   'update_report_entry',

@@ -1,3 +1,4 @@
+import type { Pool, PoolClient } from 'pg';
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { LoggerAdminDto, LoggerAuthDto, LoggerUserDto } from './dto/logger.dto';
@@ -121,7 +122,10 @@ export class LoggerService {
   /**
    * Staff/professor actions (reports, payroll). Recorded in `user_logs`.
    */
-  async logUserAction(data: LoggerUserDto) {
+  async logUserAction(
+    data: LoggerUserDto,
+    client: Pool | PoolClient = this.db,
+  ) {
     try {
       const {
         action_type,
@@ -138,7 +142,7 @@ export class LoggerService {
       const staff_id = role === 'staff' ? user_id : null;
       const professor_id = role === 'professor' ? user_id : null;
 
-      const response = await this.db.query<UserLog>(
+      const response = await client.query<UserLog>(
         `
         INSERT INTO user_logs (
             action_type,

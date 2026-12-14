@@ -65,6 +65,10 @@ export async function createEnumTypes(client: Pool) {
   `);
 
   await client.query(`
+    ALTER TYPE user_action ADD VALUE IF NOT EXISTS 'update_dtr_submission';
+  `);
+
+  await client.query(`
   DO $$ BEGIN
     CREATE TYPE notification_type AS ENUM (
       'ar_submitted',

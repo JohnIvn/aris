@@ -18,6 +18,11 @@ export async function createStaffRoles(client: Pool) {
   // Seed default staff roles if table is empty or missing them
   const defaultRoles = [
     [
+      'Head',
+      'HEAD',
+      'Can approve AR and DTR submissions at any stage and clear payroll',
+    ],
+    [
       'HR',
       'HR',
       'Human Resources staff responsible for employee records and validation',

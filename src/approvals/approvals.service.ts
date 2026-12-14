@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { LoggerService } from '../logger/logger.service';
@@ -277,9 +278,9 @@ export class ApprovalsService {
     return this.databaseService.getClient();
   }
 
-  private async getPayrollConfig(): Promise<PayrollConfig> {
+  private async getPayrollConfig(client: PoolClient): Promise<PayrollConfig> {
     try {
-      const res = await this.client.query<{ setting_value: string }>(
+      const res = await client.query<{ setting_value: string }>(
         `SELECT setting_value FROM system_settings WHERE setting_key = 'payroll_computation_config' LIMIT 1`,
       );
       if (res.rows.length > 0 && res.rows[0].setting_value) {
@@ -720,10 +721,13 @@ export class ApprovalsService {
   // LIST APPROVALS (Scoped with Dynamic Stages)
   // ==========================================
 
-  async listApprovals(user?: UserSession) {
+  async listApprovals(user: UserSession) {
     try {
-      let staffPosition = user?.position || null;
-      if (user?.role === 'staff' && !staffPosition && user.id) {
+      if (user.role !== 'staff' && user.role !== 'admin') {
+        return ErrorHandler('Staff access required.', 403);
+      }
+      let staffPosition: string | null = null;
+      if (user?.role === 'staff' && user.id) {
         const staffRes = await this.client.query(
           'SELECT position FROM user_staffs WHERE id = $1 LIMIT 1',
           [user.id],
@@ -1127,7 +1131,7 @@ export class ApprovalsService {
         const isDtrDisapproved =
           first.submission_status === 'disapproved' ||
           first.submission_status === 'rejected' ||
-          (first.remarks &&
+          (first.submission_status !== 'approved' && first.remarks &&
             /reject|disapprov/i.test(first.remarks) &&
             !/resubmit/i.test(first.remarks));
 
@@ -1184,7 +1188,10 @@ export class ApprovalsService {
 
       // Filter by user role/position if staff
       let scopedItems = items;
-      if (user?.role === 'staff' && staffPosition) {
+      if (
+        user?.role === 'staff' &&
+        staffPosition?.trim().toLowerCase() !== 'head'
+      ) {
         scopedItems = items.filter((it) =>
           matchesStaffPosition(staffPosition, it.stageRole, it.stage),
         );
@@ -1216,241 +1223,76 @@ export class ApprovalsService {
         return ErrorHandler('Missing approval item ID', 400);
       }
 
-      let staffPosition = user.position || null;
-      if (user.role === 'staff' && !staffPosition && user.id) {
-        const staffRes = await this.client.query(
-          'SELECT position FROM user_staffs WHERE id = $1 LIMIT 1',
-          [user.id],
-        );
-        staffPosition = staffRes.rows[0]?.position || null;
-      }
-
-      // Check if item is DTR Submission
-      const dtrSubmission = await this.client.query(
-        `SELECT id, approval_stage, status, workflow_snapshot, current_stage
-           FROM dtr_submissions
-          WHERE id = $1
-          LIMIT 1`,
-        [id],
-      );
-
-      if (dtrSubmission.rows.length > 0) {
-        const dtr = dtrSubmission.rows[0];
-        const { stages } = resolveItemStages(dtr.workflow_snapshot, 'DTR');
-
-        let currentIdx = stages.findIndex(
-          (s) => s.stage_key === dtr.approval_stage,
-        );
-        if (currentIdx === -1 && dtr.current_stage) {
-          currentIdx = stages.findIndex(
-            (s) => s.label.toLowerCase() === dtr.current_stage.toLowerCase(),
-          );
-        }
-        if (currentIdx === -1) currentIdx = 0;
-
-        const currentStage = stages[currentIdx];
-
-        // Permission check for staff
-        if (
-          user.role === 'staff' &&
-          !matchesStaffPosition(
-            staffPosition,
-            currentStage?.role_name,
-            currentStage?.label,
-          )
-        ) {
-          return ErrorHandler(
-            `You do not have permission to act on this DTR at the ${currentStage?.label || 'current'} stage`,
-            403,
-          );
-        }
-
-        const isDisapproved = action === 'Disapprove';
-        const isFinalStage = Boolean(
-          currentStage?.is_final || currentIdx >= stages.length - 1,
-        );
-        const nextStage =
-          !isFinalStage && !isDisapproved ? stages[currentIdx + 1] : null;
-
-        const nextStatus = isDisapproved
-          ? 'disapproved'
-          : isFinalStage
-            ? 'approved'
-            : 'pending';
-        const nextStageKey = isDisapproved
-          ? dtr.approval_stage
-          : nextStage
-            ? nextStage.stage_key
-            : dtr.approval_stage;
-        const nextStageLabel = isDisapproved
-          ? currentStage?.label
-          : nextStage
-            ? nextStage.label
-            : currentStage?.label;
-
-        const defaultRemark = isDisapproved
-          ? `DTR returned for correction by ${currentStage?.label}.`
-          : nextStage
-            ? `Approved at ${currentStage?.label} stage and forwarded to ${nextStage.label}.`
-            : `Approved at final stage (${currentStage?.label}) and cleared for payroll.`;
-
-        const remarkText = remark || defaultRemark;
-
-        await this.client.query(
-          `UPDATE dtr_submissions
-              SET approval_stage = $1,
-                  current_stage = $2,
-                  status = $3,
-                  remarks = $4,
-                  updated_at = NOW()
-            WHERE id = $5`,
-          [nextStageKey, nextStageLabel, nextStatus, remarkText, id],
-        );
-
-        let dtrPayrollResult: any = null;
-        if (!isDisapproved && isFinalStage) {
-          // Final DTR Clearance triggers payroll calculation
-          const dtrLogsRes = await this.client.query(
-            `SELECT d.id, d.shift_date, d.time_in, d.time_out, d.total_hours, d.from_punches, ds.professor_id
-               FROM dtr_submissions ds
-               JOIN dtr_submission_days d ON d.submission_id = ds.id
-              WHERE ds.id = $1
-              ORDER BY d.shift_date DESC`,
-            [id],
-          );
-
-          if (dtrLogsRes.rows.length > 0) {
-            const profId = dtrLogsRes.rows[0].professor_id;
-            let totalHours = 0;
-            const daysLogged = dtrLogsRes.rows.length;
-            for (const row of dtrLogsRes.rows) {
-              let h = Number(row.total_hours);
-              if (isNaN(h) || h <= 0) h = row.from_punches ? 0 : 8;
-              totalHours += h;
-            }
-
-            const payrollConfig = await this.getPayrollConfig();
-            const calc = computePayrollAmount(
-              'DTR',
-              totalHours,
-              null,
-              payrollConfig,
-            );
-            const dtrRate = calc.rate;
-            const calculatedSalary = calc.netAmount;
-
-            const profRes = await this.client.query(
-              `SELECT id, firstname, lastname, employee_id FROM user_professors WHERE id = $1 LIMIT 1`,
-              [profId],
-            );
-            const prof = profRes.rows[0];
-            const empId = prof?.employee_id || profId.slice(0, 4);
-
-            const firstLog = dtrLogsRes.rows[0];
-            const lastLog = dtrLogsRes.rows[dtrLogsRes.rows.length - 1];
-            const periodStr =
-              firstLog && lastLog && firstLog.shift_date && lastLog.shift_date
-                ? `${formatDate(lastLog.shift_date)} – ${formatDate(firstLog.shift_date)}`
-                : `${formatDate(new Date())}`;
-            const unitsStr = `${daysLogged} days (${totalHours.toFixed(1)} hrs)`;
-
-            const meta = JSON.stringify({
-              submission_id: id,
-              professor_id: profId,
-              total_hours: totalHours,
-              days_logged: daysLogged,
-              rate: dtrRate,
-              regular_pay: calc.regularPay,
-              overload_pay: calc.overloadPay,
-              allowance: calc.allowance,
-              tax_amount: calc.taxAmount,
-              approved_by: user.id,
-              approver_role: currentStage?.role_name || currentStage?.label,
-              formula: calc.formula,
-            });
-
-            const ins = await this.client.query(
-              `INSERT INTO payroll (
-                 user_id, professor_id, employee_id,
-                 type, period, units, hours, rate, salary, amount, status, date_received, metadata
-               ) VALUES (
-                 $1, $1, $2, 'DTR', $3, $4, $5, $6, $7, $7, 'Approved', NOW(), $8
-               ) RETURNING id`,
-              [
-                profId,
-                empId,
-                periodStr,
-                unitsStr,
-                totalHours,
-                dtrRate,
-                calculatedSalary,
-                meta,
-              ],
-            );
-
-            await this.client.query(
-              `INSERT INTO payroll_logs (
-                 action_type, action_status, professor_id, user_id, employee_id, salary, date_received, metadata, created_at
-               ) VALUES ('create_payroll', 'success', $1, $1, $2, $3, NOW(), $4, NOW())`,
-              [profId, empId, calculatedSalary, meta],
-            );
-
-            dtrPayrollResult = {
-              id: ins.rows[0]?.id,
-              amount: calculatedSalary,
-              hours: totalHours,
-              rate: dtrRate,
-              period: periodStr,
-              units: unitsStr,
-              status: 'Approved',
-            };
-          }
-        }
-
-        await this.loggerService.logUserAction({
-          user_id: user.id,
-          role: user.role,
-          action_type: 'update_dtr_submission',
-          action_status: 'success',
-          metadata: {
-            id,
-            action,
-            stage: currentStage?.label,
-            remark: remarkText,
-          },
-        });
-
-        return SuccessHandler('DTR decision saved successfully', 200, {
+      if (!['staff', 'admin'].includes(user.role))
+        return ErrorHandler('Staff access required.', 403);
+      if (action !== 'Approve' && action !== 'Disapprove')
+        return ErrorHandler('Invalid decision.', 400);
+      const client = await this.client.connect();
+      try {
+        await client.query('BEGIN');
+        const result = await this.applyDecision(
+          client,
+          user,
           id,
           action,
-          remark: remarkText,
-          stage: nextStageLabel,
-          status: nextStatus,
-          payroll: dtrPayrollResult,
-        });
+          remark,
+        );
+        await client.query(result.ok ? 'COMMIT' : 'ROLLBACK');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
       }
-
-      // Check if it's an Accomplishment Report
-      const arCheck = await this.client.query(
-        `SELECT id, approval_stage, current_stage, workflow_snapshot, remarks
-           FROM accomplishment_reports
-          WHERE id = $1 LIMIT 1`,
-        [id],
-      );
-
-      if (arCheck.rows.length === 0) {
-        return ErrorHandler('Report not found', 404);
+    } catch (error) {
+      if (error instanceof Error) {
+        return ErrorHandler(error.message, 500, error.name);
       }
+      return ErrorHandler('Server Error', 500, 'Unknown Error');
+    }
+  }
 
-      const ar = arCheck.rows[0];
-      const { stages } = resolveItemStages(ar.workflow_snapshot, 'AR');
+  private async applyDecision(
+    client: PoolClient,
+    user: UserSession,
+    id: string,
+    action: string,
+    remark?: string,
+  ) {
+    const staffPosition =
+      user.role === 'staff'
+        ? (
+            await client.query(
+              'SELECT position FROM user_staffs WHERE id = $1',
+              [user.id],
+            )
+          ).rows[0]?.position
+        : null;
+    const isHead = staffPosition?.trim().toLowerCase() === 'head';
+    const headApproval = isHead && action === 'Approve';
+    // Check if item is DTR Submission
+    const dtrSubmission = await client.query(
+      `SELECT id, approval_stage, status, workflow_snapshot, current_stage
+         FROM dtr_submissions
+        WHERE id = $1
+        LIMIT 1 FOR UPDATE`,
+      [id],
+    );
+
+    if (dtrSubmission.rows.length > 0) {
+      const dtr = dtrSubmission.rows[0];
+      if (dtr.status === 'approved' || (isHead && dtr.status !== 'pending')) {
+        return ErrorHandler('This submission has already been decided.', 409);
+      }
+      const { stages } = resolveItemStages(dtr.workflow_snapshot, 'DTR');
 
       let currentIdx = stages.findIndex(
-        (s) => s.stage_key === ar.approval_stage,
+        (s) => s.stage_key === dtr.approval_stage,
       );
-      if (currentIdx === -1 && ar.current_stage) {
+      if (currentIdx === -1 && dtr.current_stage) {
         currentIdx = stages.findIndex(
-          (s) => s.label.toLowerCase() === ar.current_stage.toLowerCase(),
+          (s) => s.label.toLowerCase() === dtr.current_stage.toLowerCase(),
         );
       }
       if (currentIdx === -1) currentIdx = 0;
@@ -1460,6 +1302,7 @@ export class ApprovalsService {
       // Permission check for staff
       if (
         user.role === 'staff' &&
+        !headApproval &&
         !matchesStaffPosition(
           staffPosition,
           currentStage?.role_name,
@@ -1467,290 +1310,518 @@ export class ApprovalsService {
         )
       ) {
         return ErrorHandler(
-          `You do not have permission to act on this report at the ${currentStage?.label || 'current'} stage`,
+          `You do not have permission to act on this DTR at the ${currentStage?.label || 'current'} stage`,
           403,
         );
       }
 
       const isDisapproved = action === 'Disapprove';
       const isFinalStage = Boolean(
-        currentStage?.is_final || currentIdx >= stages.length - 1,
+        headApproval ||
+        currentStage?.is_final ||
+        currentIdx >= stages.length - 1,
       );
       const nextStage =
         !isFinalStage && !isDisapproved ? stages[currentIdx + 1] : null;
 
-      let payrollResult: any = null;
-
-      if (!isDisapproved) {
-        const nextStageKey = nextStage
+      const nextStatus = isDisapproved
+        ? 'disapproved'
+        : isFinalStage
+          ? 'approved'
+          : 'pending';
+      const nextStageKey = isDisapproved
+        ? dtr.approval_stage
+        : nextStage
           ? nextStage.stage_key
-          : currentStage?.stage_key || ar.approval_stage;
-        const nextStageLabel = nextStage
+          : dtr.approval_stage;
+      const nextStageLabel = isDisapproved
+        ? currentStage?.label
+        : nextStage
           ? nextStage.label
-          : currentStage?.label || 'Approved';
-        const remarkText =
-          remark ||
-          (isFinalStage
-            ? `Approved by ${currentStage?.label} and cleared for payroll.`
-            : `Approved at ${currentStage?.label} stage and forwarded to ${nextStage?.label}.`);
+          : currentStage?.label;
 
-        await this.client.query(
-          `UPDATE accomplishment_reports
-              SET approval_stage = $1,
-                  remarks = $2,
-                  submission_status = (CASE WHEN $3::boolean = TRUE THEN 'approved' ELSE 'pending' END),
-                  current_stage = $4,
-                  current_since = NOW(),
-                  reviewed_by = $5,
-                  reviewed_at = NOW(),
-                  submission_notes = $2,
-                  submission_event = $6,
-                  payroll_availability = (CASE WHEN $3::boolean = TRUE THEN TRUE ELSE payroll_availability END),
-                  payroll_received_date = (CASE WHEN $3::boolean = TRUE AND payroll_received_date IS NULL THEN NOW() ELSE payroll_received_date END),
-                  updated_at = NOW()
-            WHERE id = $7`,
-          [
-            nextStageKey,
-            remarkText,
-            isFinalStage,
-            nextStageLabel,
-            user.id,
-            isFinalStage
-              ? `AR approved by ${currentStage?.label} · Cleared for payroll`
-              : `AR approved by ${currentStage?.label} · Forwarded to ${nextStage?.label}`,
-            id,
-          ],
+      const defaultRemark = isDisapproved
+        ? `DTR returned for correction by ${currentStage?.label}.`
+        : nextStage
+          ? `Approved at ${currentStage?.label} stage and forwarded to ${nextStage.label}.`
+          : `Approved by ${headApproval ? 'Head' : currentStage?.label} at ${currentStage?.label} and cleared for payroll.`;
+
+      const remarkText = remark || defaultRemark;
+
+      await client.query(
+        `UPDATE dtr_submissions
+            SET approval_stage = $1,
+                current_stage = $2,
+                status = $3,
+                remarks = $4,
+                updated_at = NOW()
+          WHERE id = $5`,
+        [nextStageKey, nextStageLabel, nextStatus, remarkText, id],
+      );
+
+      let dtrPayrollResult: any = null;
+      if (!isDisapproved && isFinalStage) {
+        // Final DTR Clearance triggers payroll calculation
+        const dtrLogsRes = await client.query(
+          `SELECT d.id, d.shift_date, d.time_in, d.time_out, d.total_hours, d.from_punches, ds.professor_id
+             FROM dtr_submissions ds
+             JOIN dtr_submission_days d ON d.submission_id = ds.id
+            WHERE ds.id = $1
+            ORDER BY d.shift_date DESC`,
+          [id],
         );
 
-        if (isFinalStage) {
-          const payrollConfig = await this.getPayrollConfig();
-
-          const entriesRes = await this.client.query(
-            `SELECT id, units, shift_hours, shift_start, shift_end, class_date
-               FROM report_entries
-              WHERE report_id = $1`,
-            [id],
-          );
-
-          const arInfoRes = await this.client.query(
-            `SELECT
-               ar.id,
-               ar.user_id,
-               ar.employee_id,
-               ar.faculty_no,
-               ar.period_start,
-               ar.period_end,
-               COALESCE(up.firstname || ' ' || up.lastname, us.firstname || ' ' || us.lastname, 'Faculty') AS faculty_name,
-               COALESCE(up.id, ar.user_id) AS prof_id,
-               COALESCE(up.employee_id, ar.employee_id, ar.faculty_no) AS emp_id,
-               up.position AS faculty_position
-             FROM accomplishment_reports ar
-             LEFT JOIN user_professors up ON up.id = ar.user_id OR up.employee_id = ar.employee_id
-             LEFT JOIN user_staffs us ON us.id = ar.user_id OR us.employee_id = ar.employee_id
-             WHERE ar.id = $1 LIMIT 1`,
-            [id],
-          );
-
-          const arInfo = arInfoRes.rows[0] || {};
-          let totalHours = 0;
-          for (const entry of entriesRes.rows) {
-            let h = Number(entry.shift_hours);
-            if (isNaN(h) || h <= 0) {
-              if (entry.shift_start && entry.shift_end) {
-                const [sh, sm] = String(entry.shift_start)
-                  .split(':')
-                  .map(Number);
-                const [eh, em] = String(entry.shift_end).split(':').map(Number);
-                const diff = eh * 60 + (em || 0) - (sh * 60 + (sm || 0));
-                h = diff > 0 ? diff / 60 : 3;
-              } else if (entry.units && Number(entry.units) > 0) {
-                h = Number(entry.units);
-              } else {
-                h = 3;
-              }
-            }
-            totalHours += h;
-          }
-
-          if (totalHours <= 0) {
-            totalHours = Number(payrollConfig.defaultCycleHours) || 30;
-          }
-
-          const calc = computePayrollAmount(
-            'AR',
-            totalHours,
-            arInfo.faculty_position,
-            payrollConfig,
-          );
-          const hourlyRate = calc.rate;
-          const calculatedSalary = calc.netAmount;
-
-          const periodStr =
-            arInfo.period_start && arInfo.period_end
-              ? `${formatDate(arInfo.period_start)} – ${formatDate(arInfo.period_end)}`
-              : `${formatDate(new Date())}`;
-          const unitsStr = `${totalHours.toFixed(1)} hrs (${entriesRes.rows.length || 1} outputs)`;
-
-          const existingPayroll = await this.client.query(
-            `SELECT id FROM payroll WHERE report_id = $1 LIMIT 1`,
-            [id],
-          );
-
-          let payrollId: string;
-          const meta = JSON.stringify({
-            report_id: id,
-            approved_by: user.id,
-            approver_role: currentStage?.role_name || currentStage?.label,
-            faculty_rank: arInfo.faculty_position || 'Faculty',
-            hourly_rate: hourlyRate,
-            total_hours: totalHours,
-            regular_pay: calc.regularPay,
-            overload_pay: calc.overloadPay,
-            allowance: calc.allowance,
-            tax_amount: calc.taxAmount,
-            formula: calc.formula,
-          });
-
-          if (existingPayroll.rows.length > 0) {
-            payrollId = existingPayroll.rows[0].id;
-            await this.client.query(
-              `UPDATE payroll
-                  SET user_id = $1,
-                      professor_id = $2,
-                      employee_id = $3,
-                      type = 'AR',
-                      period = $4,
-                      units = $5,
-                      hours = $6,
-                      rate = $7,
-                      salary = $8,
-                      amount = $8,
-                      status = 'Approved',
-                      date_received = NOW(),
-                      metadata = $9,
-                      updated_at = NOW()
-                WHERE id = $10`,
-              [
-                arInfo.prof_id,
-                arInfo.prof_id,
-                arInfo.emp_id,
-                periodStr,
-                unitsStr,
-                totalHours,
-                hourlyRate,
-                calculatedSalary,
-                meta,
-                payrollId,
-              ],
-            );
-          } else {
-            const ins = await this.client.query(
-              `INSERT INTO payroll (
-                 user_id, professor_id, employee_id, report_id,
-                 type, period, units, hours, rate, salary, amount, status, date_received, metadata
-               ) VALUES (
-                 $1, $2, $3, $4, 'AR', $5, $6, $7, $8, $9, $9, 'Approved', NOW(), $10
-               ) RETURNING id`,
-              [
-                arInfo.prof_id,
-                arInfo.prof_id,
-                arInfo.emp_id,
-                id,
-                periodStr,
-                unitsStr,
-                totalHours,
-                hourlyRate,
-                calculatedSalary,
-                meta,
-              ],
-            );
-            payrollId = ins.rows[0].id;
-          }
-
-          await this.client.query(
-            `INSERT INTO payroll_logs (
-               action_type, action_status, professor_id, user_id, employee_id, salary, date_received, metadata, created_at
-             ) VALUES ('create_payroll', 'success', $1, $1, $2, $3, NOW(), $4, NOW())`,
-            [arInfo.prof_id, arInfo.emp_id, calculatedSalary, meta],
-          );
-
-          payrollResult = {
-            id: payrollId,
-            amount: calculatedSalary,
-            hours: totalHours,
-            rate: hourlyRate,
-            period: periodStr,
-            units: unitsStr,
-            status: 'Approved',
-          };
+        if (!dtrLogsRes.rows.length) {
+          return ErrorHandler('No DTR days available for payroll.', 409);
         }
-      } else {
-        // Disapprove
-        const remarkText =
-          remark ||
-          `Disapproved at ${currentStage?.label} stage. Returned to faculty for correction.`;
+        const profId = dtrLogsRes.rows[0].professor_id;
+        let totalHours = 0;
+        const daysLogged = dtrLogsRes.rows.length;
+        for (const row of dtrLogsRes.rows) {
+          let h = Number(row.total_hours);
+          if (isNaN(h) || h <= 0) h = row.from_punches ? 0 : 8;
+          totalHours += h;
+        }
 
-        await this.client.query(
-          `UPDATE accomplishment_reports
-              SET remarks = $1,
-                  submission_status = 'disapproved',
-                  submission_notes = $1,
-                  submission_event = $2,
-                  reviewed_by = $3,
-                  reviewed_at = NOW(),
-                  current_stage = 'Faculty',
-                  current_since = NOW(),
-                  payroll_availability = FALSE,
-                  payroll_received = FALSE,
-                  payroll_received_date = NULL,
-                  updated_at = NOW()
-            WHERE id = $4`,
+        const payrollConfig = await this.getPayrollConfig(client);
+        const calc = computePayrollAmount(
+          'DTR',
+          totalHours,
+          null,
+          payrollConfig,
+        );
+        const dtrRate = calc.rate;
+        const calculatedSalary = calc.netAmount;
+
+        const profRes = await client.query(
+          `SELECT id, firstname, lastname, employee_id FROM user_professors WHERE id = $1 LIMIT 1`,
+          [profId],
+        );
+        const prof = profRes.rows[0];
+        const empId = prof?.employee_id || profId.slice(0, 4);
+
+        const firstLog = dtrLogsRes.rows[0];
+        const lastLog = dtrLogsRes.rows[dtrLogsRes.rows.length - 1];
+        const periodStr =
+          firstLog && lastLog && firstLog.shift_date && lastLog.shift_date
+            ? `${formatDate(lastLog.shift_date)} – ${formatDate(firstLog.shift_date)}`
+            : `${formatDate(new Date())}`;
+        const unitsStr = `${daysLogged} days (${totalHours.toFixed(1)} hrs)`;
+
+        const meta = JSON.stringify({
+          submission_id: id,
+          professor_id: profId,
+          total_hours: totalHours,
+          days_logged: daysLogged,
+          rate: dtrRate,
+          regular_pay: calc.regularPay,
+          overload_pay: calc.overloadPay,
+          allowance: calc.allowance,
+          tax_amount: calc.taxAmount,
+          approved_by: user.id,
+          approver_role: headApproval
+            ? 'Head'
+            : currentStage?.role_name || currentStage?.label,
+          formula: calc.formula,
+        });
+
+        const ins = await client.query(
+          `INSERT INTO payroll (
+             user_id, professor_id, employee_id,
+             type, period, units, hours, rate, salary, amount, status, date_received, metadata
+           ) VALUES (
+             $1, $1, $2, 'DTR', $3, $4, $5, $6, $7, $7, 'Approved', NOW(), $8
+           ) RETURNING id`,
           [
-            remarkText,
-            `AR returned for correction by ${currentStage?.label}`,
-            user.id,
-            id,
+            profId,
+            empId,
+            periodStr,
+            unitsStr,
+            totalHours,
+            dtrRate,
+            calculatedSalary,
+            meta,
           ],
         );
 
-        await this.client.query(
-          `UPDATE payroll
-              SET status = 'Rejected',
-                  updated_at = NOW()
+        await client.query(
+          `INSERT INTO payroll_logs (
+             action_type, action_status, professor_id, user_id, employee_id, salary, date_received, metadata, created_at
+           ) VALUES ('create_payroll', 'success', $1, $1, $2, $3, NOW(), $4, NOW())`,
+          [profId, empId, calculatedSalary, meta],
+        );
+
+        dtrPayrollResult = {
+          id: ins.rows[0]?.id,
+          amount: calculatedSalary,
+          hours: totalHours,
+          rate: dtrRate,
+          period: periodStr,
+          units: unitsStr,
+          status: 'Approved',
+        };
+      }
+
+      const log = await this.loggerService.logUserAction(
+        {
+          user_id: user.id,
+          role: user.role,
+          action_type: 'update_dtr_submission',
+          action_status: 'success',
+          metadata: {
+            id,
+            action,
+            stage: currentStage?.label,
+            ...(headApproval && { approver_role: 'Head' }),
+            remark: remarkText,
+          },
+        },
+        client,
+      );
+      if (!log.ok) return log;
+
+      return SuccessHandler('DTR decision saved successfully', 200, {
+        id,
+        action,
+        remark: remarkText,
+        stage: nextStageLabel,
+        status: nextStatus,
+        payroll: dtrPayrollResult,
+      });
+    }
+
+    // Check if it's an Accomplishment Report
+    const arCheck = await client.query(
+      `SELECT id, approval_stage, current_stage, workflow_snapshot, submission_status, payroll_availability, payroll_received
+         FROM accomplishment_reports
+        WHERE id = $1 LIMIT 1 FOR UPDATE`,
+      [id],
+    );
+
+    if (arCheck.rows.length === 0) {
+      return ErrorHandler('Report not found', 404);
+    }
+
+    const ar = arCheck.rows[0];
+    if (
+      ar.submission_status === 'approved' ||
+      ar.payroll_availability ||
+      ar.payroll_received ||
+      (isHead && ar.submission_status !== 'pending')
+    ) {
+      return ErrorHandler('This submission has already been decided.', 409);
+    }
+    const { stages } = resolveItemStages(ar.workflow_snapshot, 'AR');
+
+    let currentIdx = stages.findIndex((s) => s.stage_key === ar.approval_stage);
+    if (currentIdx === -1 && ar.current_stage) {
+      currentIdx = stages.findIndex(
+        (s) => s.label.toLowerCase() === ar.current_stage.toLowerCase(),
+      );
+    }
+    if (currentIdx === -1) currentIdx = 0;
+
+    const currentStage = stages[currentIdx];
+
+    // Permission check for staff
+    if (
+      user.role === 'staff' &&
+      !headApproval &&
+      !matchesStaffPosition(
+        staffPosition,
+        currentStage?.role_name,
+        currentStage?.label,
+      )
+    ) {
+      return ErrorHandler(
+        `You do not have permission to act on this report at the ${currentStage?.label || 'current'} stage`,
+        403,
+      );
+    }
+
+    const isDisapproved = action === 'Disapprove';
+    const isFinalStage = Boolean(
+      headApproval || currentStage?.is_final || currentIdx >= stages.length - 1,
+    );
+    const nextStage =
+      !isFinalStage && !isDisapproved ? stages[currentIdx + 1] : null;
+
+    let payrollResult: any = null;
+
+    if (!isDisapproved) {
+      const nextStageKey = nextStage
+        ? nextStage.stage_key
+        : currentStage?.stage_key || ar.approval_stage;
+      const nextStageLabel = nextStage
+        ? nextStage.label
+        : currentStage?.label || 'Approved';
+      const remarkText =
+        remark ||
+        (isFinalStage
+          ? `Approved by ${headApproval ? 'Head' : currentStage?.label} and cleared for payroll.`
+          : `Approved at ${currentStage?.label} stage and forwarded to ${nextStage?.label}.`);
+
+      await client.query(
+        `UPDATE accomplishment_reports
+            SET approval_stage = $1,
+                remarks = $2,
+                submission_status = (CASE WHEN $3::boolean = TRUE THEN 'approved' ELSE 'pending' END),
+                current_stage = $4,
+                current_since = NOW(),
+                reviewed_by = $5,
+                reviewed_at = NOW(),
+                submission_notes = $2,
+                submission_event = $6,
+                payroll_availability = (CASE WHEN $3::boolean = TRUE THEN TRUE ELSE payroll_availability END),
+                payroll_received_date = (CASE WHEN $3::boolean = TRUE AND payroll_received_date IS NULL THEN NOW() ELSE payroll_received_date END),
+                updated_at = NOW()
+          WHERE id = $7`,
+        [
+          nextStageKey,
+          remarkText,
+          isFinalStage,
+          nextStageLabel,
+          user.id,
+          isFinalStage
+            ? `AR approved by ${headApproval ? 'Head' : currentStage?.label} · Cleared for payroll`
+            : `AR approved by ${headApproval ? 'Head' : currentStage?.label} · Forwarded to ${nextStage?.label}`,
+          id,
+        ],
+      );
+
+      if (isFinalStage) {
+        const payrollConfig = await this.getPayrollConfig(client);
+
+        const entriesRes = await client.query(
+          `SELECT id, units, shift_hours, shift_start, shift_end, class_date
+             FROM report_entries
             WHERE report_id = $1`,
           [id],
         );
-      }
 
-      await this.loggerService.logUserAction({
+        const arInfoRes = await client.query(
+          `SELECT
+             ar.id,
+             ar.user_id,
+             ar.employee_id,
+             ar.faculty_no,
+             ar.period_start,
+             ar.period_end,
+             COALESCE(up.firstname || ' ' || up.lastname, us.firstname || ' ' || us.lastname, 'Faculty') AS faculty_name,
+             COALESCE(up.id, ar.user_id) AS prof_id,
+             COALESCE(up.employee_id, ar.employee_id, ar.faculty_no) AS emp_id,
+             up.position AS faculty_position
+           FROM accomplishment_reports ar
+           LEFT JOIN user_professors up ON up.id = ar.user_id OR up.employee_id = ar.employee_id
+           LEFT JOIN user_staffs us ON us.id = ar.user_id OR us.employee_id = ar.employee_id
+           WHERE ar.id = $1 LIMIT 1`,
+          [id],
+        );
+
+        const arInfo = arInfoRes.rows[0] || {};
+        let totalHours = 0;
+        for (const entry of entriesRes.rows) {
+          let h = Number(entry.shift_hours);
+          if (isNaN(h) || h <= 0) {
+            if (entry.shift_start && entry.shift_end) {
+              const [sh, sm] = String(entry.shift_start).split(':').map(Number);
+              const [eh, em] = String(entry.shift_end).split(':').map(Number);
+              const diff = eh * 60 + (em || 0) - (sh * 60 + (sm || 0));
+              h = diff > 0 ? diff / 60 : 3;
+            } else if (entry.units && Number(entry.units) > 0) {
+              h = Number(entry.units);
+            } else {
+              h = 3;
+            }
+          }
+          totalHours += h;
+        }
+
+        if (totalHours <= 0) {
+          totalHours = Number(payrollConfig.defaultCycleHours) || 30;
+        }
+
+        const calc = computePayrollAmount(
+          'AR',
+          totalHours,
+          arInfo.faculty_position,
+          payrollConfig,
+        );
+        const hourlyRate = calc.rate;
+        const calculatedSalary = calc.netAmount;
+
+        const periodStr =
+          arInfo.period_start && arInfo.period_end
+            ? `${formatDate(arInfo.period_start)} – ${formatDate(arInfo.period_end)}`
+            : `${formatDate(new Date())}`;
+        const unitsStr = `${totalHours.toFixed(1)} hrs (${entriesRes.rows.length || 1} outputs)`;
+
+        const existingPayroll = await client.query(
+          `SELECT id FROM payroll WHERE report_id = $1 LIMIT 1`,
+          [id],
+        );
+
+        let payrollId: string;
+        const meta = JSON.stringify({
+          report_id: id,
+          approved_by: user.id,
+          approver_role: headApproval
+            ? 'Head'
+            : currentStage?.role_name || currentStage?.label,
+          faculty_rank: arInfo.faculty_position || 'Faculty',
+          hourly_rate: hourlyRate,
+          total_hours: totalHours,
+          regular_pay: calc.regularPay,
+          overload_pay: calc.overloadPay,
+          allowance: calc.allowance,
+          tax_amount: calc.taxAmount,
+          formula: calc.formula,
+        });
+
+        if (existingPayroll.rows.length > 0) {
+          payrollId = existingPayroll.rows[0].id;
+          await client.query(
+            `UPDATE payroll
+                SET user_id = $1,
+                    professor_id = $2,
+                    employee_id = $3,
+                    type = 'AR',
+                    period = $4,
+                    units = $5,
+                    hours = $6,
+                    rate = $7,
+                    salary = $8,
+                    amount = $8,
+                    status = 'Approved',
+                    date_received = NOW(),
+                    metadata = $9,
+                    updated_at = NOW()
+              WHERE id = $10`,
+            [
+              arInfo.prof_id,
+              arInfo.prof_id,
+              arInfo.emp_id,
+              periodStr,
+              unitsStr,
+              totalHours,
+              hourlyRate,
+              calculatedSalary,
+              meta,
+              payrollId,
+            ],
+          );
+        } else {
+          const ins = await client.query(
+            `INSERT INTO payroll (
+               user_id, professor_id, employee_id, report_id,
+               type, period, units, hours, rate, salary, amount, status, date_received, metadata
+             ) VALUES (
+               $1, $2, $3, $4, 'AR', $5, $6, $7, $8, $9, $9, 'Approved', NOW(), $10
+             ) RETURNING id`,
+            [
+              arInfo.prof_id,
+              arInfo.prof_id,
+              arInfo.emp_id,
+              id,
+              periodStr,
+              unitsStr,
+              totalHours,
+              hourlyRate,
+              calculatedSalary,
+              meta,
+            ],
+          );
+          payrollId = ins.rows[0].id;
+        }
+
+        await client.query(
+          `INSERT INTO payroll_logs (
+             action_type, action_status, professor_id, user_id, employee_id, salary, date_received, metadata, created_at
+           ) VALUES ('create_payroll', 'success', $1, $1, $2, $3, NOW(), $4, NOW())`,
+          [arInfo.prof_id, arInfo.emp_id, calculatedSalary, meta],
+        );
+
+        payrollResult = {
+          id: payrollId,
+          amount: calculatedSalary,
+          hours: totalHours,
+          rate: hourlyRate,
+          period: periodStr,
+          units: unitsStr,
+          status: 'Approved',
+        };
+      }
+    } else {
+      // Disapprove
+      const remarkText =
+        remark ||
+        `Disapproved at ${currentStage?.label} stage. Returned to faculty for correction.`;
+
+      await client.query(
+        `UPDATE accomplishment_reports
+            SET remarks = $1,
+                submission_status = 'disapproved',
+                submission_notes = $1,
+                submission_event = $2,
+                reviewed_by = $3,
+                reviewed_at = NOW(),
+                current_stage = 'Faculty',
+                current_since = NOW(),
+                payroll_availability = FALSE,
+                payroll_received = FALSE,
+                payroll_received_date = NULL,
+                updated_at = NOW()
+          WHERE id = $4`,
+        [
+          remarkText,
+          `AR returned for correction by ${currentStage?.label}`,
+          user.id,
+          id,
+        ],
+      );
+
+      await client.query(
+        `UPDATE payroll
+            SET status = 'Rejected',
+                updated_at = NOW()
+          WHERE report_id = $1`,
+        [id],
+      );
+    }
+
+    const log = await this.loggerService.logUserAction(
+      {
         user_id: user.id,
         role: user.role,
         action_type: 'update_report',
         action_status: 'success',
-        metadata: { report_id: id, action, stage: currentStage?.label, remark },
-      });
+        metadata: {
+          report_id: id,
+          action,
+          stage: currentStage?.label,
+          ...(headApproval && { approver_role: 'Head' }),
+          remark,
+        },
+      },
+      client,
+    );
+    if (!log.ok) return log;
 
-      return SuccessHandler('Report decision saved successfully', 200, {
-        id,
-        action,
-        remark,
-        stage: isDisapproved
-          ? 'Faculty'
-          : nextStage
-            ? nextStage.label
-            : currentStage?.label,
-        status: isDisapproved
-          ? 'disapproved'
-          : isFinalStage
-            ? 'approved'
-            : 'pending',
-        payroll: payrollResult,
-      });
-    } catch (error) {
-      if (error instanceof Error) {
-        return ErrorHandler(error.message, 500, error.name);
-      }
-      return ErrorHandler('Server Error', 500, 'Unknown Error');
-    }
+    return SuccessHandler('Report decision saved successfully', 200, {
+      id,
+      action,
+      remark,
+      stage: isDisapproved
+        ? 'Faculty'
+        : nextStage
+          ? nextStage.label
+          : currentStage?.label,
+      status: isDisapproved
+        ? 'disapproved'
+        : isFinalStage
+          ? 'approved'
+          : 'pending',
+      payroll: payrollResult,
+    });
   }
 }
