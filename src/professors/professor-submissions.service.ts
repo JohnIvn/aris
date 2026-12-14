@@ -690,116 +690,154 @@ export class ProfessorSubmissionsService {
       return ErrorHandler('Professor account was not found', 404);
     }
 
-    const dtr = await this.client.query(
-      `SELECT id
-         FROM dtr
-        WHERE professor_id = $1
-          AND shift_date BETWEEN $2::date AND $3::date
-        ORDER BY shift_date ASC, time_in ASC`,
-      [user.id, periodStart, periodEnd],
-    );
-    if (dtr.rows.length === 0) {
-      return ErrorHandler('No DTR records exist for this period', 400);
-    }
-
-    const name =
-      `${professor.rows[0].firstname || ''}${professor.rows[0].lastname || ''}`.replace(
-        /\s+/g,
-        '',
+    const client = await this.client.connect();
+    try {
+      await client.query('BEGIN');
+      const params = [user.id, periodStart, periodEnd];
+      const dtr = await client.query(
+        `SELECT id, shift_date::text AS day FROM dtr
+          WHERE professor_id = $1 AND shift_date BETWEEN $2::date AND $3::date`,
+        params,
       );
-    const attachmentName = `DTR_${name || 'Faculty'}_Logged.xlsx`;
-    const dtrStagesRes = await this.client.query(
-      `SELECT id, stage_key, label, role_name, stage_order, document_type, color, description, is_final
-         FROM approval_stages
-        WHERE is_active = TRUE AND (document_type = 'DTR' OR document_type = 'ALL')
-        ORDER BY stage_order ASC`,
-    );
-    const activeDtrStages =
-      dtrStagesRes.rows.length > 0
-        ? dtrStagesRes.rows
-        : [
-            {
-              stage_key: 'DTR-AP-STG-1',
-              label: 'Checker',
-              role_name: 'Checker',
-              stage_order: 1,
-              color: '#3a7d4e',
-              is_final: false,
-            },
-            {
-              stage_key: 'DTR-AP-STG-2',
-              label: 'Secretary',
-              role_name: 'Secretary',
-              stage_order: 2,
-              color: '#3f8ecc',
-              is_final: false,
-            },
-            {
-              stage_key: 'DTR-AP-STG-3',
-              label: 'HR',
-              role_name: 'HR',
-              stage_order: 3,
-              color: '#8a63c4',
-              is_final: false,
-            },
-            {
-              stage_key: 'DTR-AP-STG-4',
-              label: 'Accounting',
-              role_name: 'Accounting',
-              stage_order: 4,
-              color: '#d99a2b',
-              is_final: true,
-            },
-          ];
-    const initialDtrStage = activeDtrStages[0];
-
-    const result = await this.client.query(
-      `INSERT INTO dtr_submissions (
-         professor_id, period_start, period_end, approval_stage, current_stage, status,
-         remarks, attachment_name, workflow_snapshot, submitted_at, updated_at
-       ) VALUES ($1, $2::date, $3::date, $4, $5, 'pending',
-         'Submitted for initial verification.', $6, $7::jsonb, NOW(), NOW())
-       ON CONFLICT (professor_id, period_start, period_end)
-       DO UPDATE SET
-         approval_stage = EXCLUDED.approval_stage,
-         current_stage = EXCLUDED.current_stage,
-         status = 'pending',
-         remarks = 'Submitted for initial verification.',
-         attachment_name = EXCLUDED.attachment_name,
-         workflow_snapshot = EXCLUDED.workflow_snapshot,
-         submitted_at = NOW(),
-         updated_at = NOW()
-       RETURNING id, period_start, period_end, approval_stage, status,
-                 remarks, attachment_name, submitted_at`,
-      [
-        user.id,
-        periodStart,
-        periodEnd,
-        initialDtrStage.stage_key,
-        initialDtrStage.label,
-        attachmentName,
-        JSON.stringify(activeDtrStages),
-      ],
-    );
-    const submission = result.rows[0];
-
-    await this.client.query(
-      'DELETE FROM dtr_submission_entries WHERE submission_id = $1',
-      [submission.id],
-    );
-    for (const row of dtr.rows) {
-      await this.client.query(
-        `INSERT INTO dtr_submission_entries (submission_id, dtr_id)
-         VALUES ($1, $2)`,
-        [submission.id, row.id],
+      const punches = await client.query(
+        `WITH punches AS (
+           SELECT id, punch_time, lower(replace(punch_state_display, ' ', '')) AS state
+             FROM attendance_transactions t
+            WHERE EXISTS (SELECT 1 FROM user_id_biometrics b
+                           WHERE b.professor_id = $1 AND b.biometrics_emp_id = t.emp)
+              AND punch_time >= $2::date AND punch_time < $3::date + 1
+         ), ordered AS (
+           SELECT *, lag(state) OVER day_window AS prior_state,
+                  lag(punch_time) OVER day_window AS prior_time
+             FROM punches
+           WINDOW day_window AS (PARTITION BY punch_time::date ORDER BY punch_time, id)
+         )
+         SELECT punch_time::date::text AS shift_date,
+                min(punch_time::time) FILTER (WHERE state IN ('checkin','timein','in','breakin','overtimein')) AS time_in,
+                max(punch_time::time) FILTER (WHERE state IN ('checkout','timeout','out','breakout','overtimeout')) AS time_out,
+                sum(CASE WHEN state IN ('checkout','timeout','out','breakout','overtimeout')
+                          AND prior_state IN ('checkin','timein','in','breakin','overtimein')
+                         THEN extract(epoch FROM punch_time - prior_time) / 3600 ELSE 0 END) AS total_hours
+           FROM ordered GROUP BY punch_time::date ORDER BY punch_time::date`,
+        params,
       );
-    }
+      const loggedDays = new Set(dtr.rows.map((row) => row.day));
+      const punchDays = punches.rows.filter((row) => !loggedDays.has(row.shift_date));
+      if (!dtr.rows.length && !punchDays.length) {
+        await client.query('ROLLBACK');
+        return ErrorHandler('No DTR records exist for this period', 400);
+      }
 
-    return SuccessHandler('DTR submitted for review', 201, {
-      ...submission,
-      entryCount: dtr.rows.length,
-      type: 'DTR',
-    });
+      const name =
+        `${professor.rows[0].firstname || ''}${professor.rows[0].lastname || ''}`.replace(
+          /\s+/g,
+          '',
+        );
+      const exportFile = data.record?.exportFile;
+      const attachmentName = exportFile?.name || `DTR_${name || 'Faculty'}_Logged.xlsx`;
+      const dtrStagesRes = await client.query(
+        `SELECT id, stage_key, label, role_name, stage_order, document_type, color, description, is_final
+           FROM approval_stages
+          WHERE is_active = TRUE AND (document_type = 'DTR' OR document_type = 'ALL')
+          ORDER BY stage_order ASC`,
+      );
+      const activeDtrStages =
+        dtrStagesRes.rows.length > 0
+          ? dtrStagesRes.rows
+          : [
+              {
+                stage_key: 'DTR-AP-STG-1',
+                label: 'Checker',
+                role_name: 'Checker',
+                stage_order: 1,
+                color: '#3a7d4e',
+                is_final: false,
+              },
+              {
+                stage_key: 'DTR-AP-STG-2',
+                label: 'Secretary',
+                role_name: 'Secretary',
+                stage_order: 2,
+                color: '#3f8ecc',
+                is_final: false,
+              },
+              {
+                stage_key: 'DTR-AP-STG-3',
+                label: 'HR',
+                role_name: 'HR',
+                stage_order: 3,
+                color: '#8a63c4',
+                is_final: false,
+              },
+              {
+                stage_key: 'DTR-AP-STG-4',
+                label: 'Accounting',
+                role_name: 'Accounting',
+                stage_order: 4,
+                color: '#d99a2b',
+                is_final: true,
+              },
+            ];
+      const initialDtrStage = activeDtrStages[0];
+
+      const result = await client.query(
+        `INSERT INTO dtr_submissions (
+           professor_id, period_start, period_end, approval_stage, current_stage, status,
+           remarks, attachment_name, workflow_snapshot, punch_days, export_file, submitted_at, updated_at
+         ) VALUES ($1, $2::date, $3::date, $4, $5, 'pending',
+           'Submitted for initial verification.', $6, $7::jsonb, $8::jsonb, $9::jsonb, NOW(), NOW())
+         ON CONFLICT (professor_id, period_start, period_end)
+         DO UPDATE SET
+           approval_stage = EXCLUDED.approval_stage,
+           current_stage = EXCLUDED.current_stage,
+           status = 'pending',
+           remarks = 'Submitted for initial verification.',
+           attachment_name = EXCLUDED.attachment_name,
+           workflow_snapshot = EXCLUDED.workflow_snapshot,
+           punch_days = EXCLUDED.punch_days,
+           export_file = EXCLUDED.export_file,
+           submitted_at = NOW(),
+           updated_at = NOW()
+         RETURNING id, period_start, period_end, approval_stage, status,
+                   remarks, attachment_name, submitted_at`,
+        [
+          user.id,
+          periodStart,
+          periodEnd,
+          initialDtrStage.stage_key,
+          initialDtrStage.label,
+          attachmentName,
+          JSON.stringify(activeDtrStages),
+          JSON.stringify(punchDays),
+          JSON.stringify(exportFile ?? null),
+        ],
+      );
+      const submission = result.rows[0];
+
+      await client.query(
+        'DELETE FROM dtr_submission_entries WHERE submission_id = $1',
+        [submission.id],
+      );
+      for (const row of dtr.rows) {
+        await client.query(
+          `INSERT INTO dtr_submission_entries (submission_id, dtr_id)
+           VALUES ($1, $2)`,
+          [submission.id, row.id],
+        );
+      }
+
+      await client.query('COMMIT');
+      return SuccessHandler('DTR submitted for review', 201, {
+        ...submission,
+        entryCount: dtr.rows.length + punchDays.length,
+        type: 'DTR',
+      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async getSubmissions(

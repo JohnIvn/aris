@@ -816,6 +816,7 @@ export class ApprovalsService {
           ds.status AS submission_status,
           ds.remarks,
           ds.attachment_name,
+          ds.export_file,
           ds.workflow_snapshot,
           ds.current_stage AS dtr_current_stage,
           ds.submitted_at,
@@ -832,8 +833,7 @@ export class ApprovalsService {
           COALESCE(up.email, '') AS email,
           up.employee_id
         FROM dtr_submissions ds
-        JOIN dtr_submission_entries dse ON dse.submission_id = ds.id
-        JOIN dtr d ON d.id = dse.dtr_id
+        JOIN dtr_submission_days d ON d.submission_id = ds.id
         LEFT JOIN approval_stages ast ON ast.stage_key = ds.approval_stage
         LEFT JOIN user_professors up ON up.id = d.professor_id
         ORDER BY ds.updated_at DESC, d.shift_date DESC, d.time_in DESC
@@ -1172,6 +1172,7 @@ export class ApprovalsService {
             tables,
             notes: `Total duty hours rendered: ${totalHours} hrs across ${daysLogged} working days.`,
             attachment: first.attachment_name || undefined,
+            exportFile: first.export_file || undefined,
             reviewer: stageLabel,
             reviewedAt: `${formatDate(first.submitted_at)} · ${formatTime(first.submitted_at)}`,
             remark:
@@ -1310,10 +1311,9 @@ export class ApprovalsService {
         if (!isDisapproved && isFinalStage) {
           // Final DTR Clearance triggers payroll calculation
           const dtrLogsRes = await this.client.query(
-            `SELECT d.id, d.shift_date, d.time_in, d.time_out, d.total_hours, ds.professor_id
+            `SELECT d.id, d.shift_date, d.time_in, d.time_out, d.total_hours, d.from_punches, ds.professor_id
                FROM dtr_submissions ds
-               JOIN dtr_submission_entries dse ON dse.submission_id = ds.id
-               JOIN dtr d ON d.id = dse.dtr_id
+               JOIN dtr_submission_days d ON d.submission_id = ds.id
               WHERE ds.id = $1
               ORDER BY d.shift_date DESC`,
             [id],
@@ -1325,10 +1325,9 @@ export class ApprovalsService {
             const daysLogged = dtrLogsRes.rows.length;
             for (const row of dtrLogsRes.rows) {
               let h = Number(row.total_hours);
-              if (isNaN(h) || h <= 0) h = 8;
+              if (isNaN(h) || h <= 0) h = row.from_punches ? 0 : 8;
               totalHours += h;
             }
-            if (totalHours <= 0) totalHours = 80;
 
             const payrollConfig = await this.getPayrollConfig();
             const calc = computePayrollAmount(

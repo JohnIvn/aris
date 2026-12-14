@@ -222,6 +222,7 @@ export class AuditService {
           ds.remarks,
           ds.workflow_snapshot,
           ds.attachment_name,
+          ds.export_file,
           ds.submitted_at,
           ds.created_at AS submission_created_at,
           ds.updated_at AS submission_updated_at,
@@ -238,8 +239,7 @@ export class AuditService {
           COALESCE(up.department, '') AS department,
           COALESCE(up.email, '') AS email
         FROM dtr_submissions ds
-        JOIN dtr_submission_entries dse ON dse.submission_id = ds.id
-        JOIN dtr d ON d.id = dse.dtr_id
+        JOIN dtr_submission_days d ON d.submission_id = ds.id
         LEFT JOIN approval_stages ast ON ast.stage_key = ds.approval_stage
         LEFT JOIN user_professors up ON up.id = d.professor_id
         ORDER BY ds.updated_at DESC, d.shift_date DESC
@@ -603,6 +603,7 @@ export class AuditService {
             userId: first.professor_id,
             tables,
             attachment: first.attachment_name || undefined,
+            exportFile: first.export_file || undefined,
             reviewer: first.stage_label || 'Reviewer',
             reviewedAt: `${formatDate(first.submitted_at || first.submission_updated_at || first.submission_created_at)} · ${formatTime(first.submitted_at || first.submission_updated_at || first.submission_created_at)}`,
             remark: first.remarks || 'Submitted for review.',
