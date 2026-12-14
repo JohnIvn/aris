@@ -686,9 +686,11 @@ export class BiometricsService {
 
       if (endDate) {
         values.push(endDate);
-        conditions.push(/^\d{4}-\d{2}-\d{2}$/.test(endDate)
-          ? `t.punch_time < $${values.length}::date + 1`
-          : `t.punch_time <= $${values.length}`);
+        conditions.push(
+          /^\d{4}-\d{2}-\d{2}$/.test(endDate)
+            ? `t.punch_time < $${values.length}::date + 1`
+            : `t.punch_time <= $${values.length}`,
+        );
       }
 
       const whereClause = conditions.length

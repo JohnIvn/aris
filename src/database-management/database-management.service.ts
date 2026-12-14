@@ -1,4 +1,9 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -46,6 +51,36 @@ export class DatabaseManagementService
          LIMIT 100`,
       );
       return result.rows.map((row) => this.mapBackup(row));
+    } catch (error) {
+      return this.error(error);
+    }
+  }
+
+  async downloadBackup(user: UserSession, id: string) {
+    if (user.role !== 'admin') throw new ForbiddenException();
+    try {
+      const { rows } = await this.db.query<{
+        name: string;
+        storage_location: string | null;
+      }>('SELECT name, storage_location FROM backups WHERE id = $1', [id]);
+      const backup = rows[0];
+      if (!backup) return ErrorHandler('Backup not found.', 404);
+      const prefix = `${this.bucket}/`;
+      if (!backup.storage_location?.startsWith(prefix)) {
+        return ErrorHandler(
+          'No stored archive is available for this backup.',
+          404,
+        );
+      }
+      const { data, error } = await this.getSupabase()
+        .storage.from(this.bucket)
+        .createSignedUrl(backup.storage_location.slice(prefix.length), 60, {
+          download: backup.name,
+        });
+      if (error) throw error;
+      return SuccessHandler('Backup download ready.', 200, {
+        url: data.signedUrl,
+      });
     } catch (error) {
       return this.error(error);
     }

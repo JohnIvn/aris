@@ -41,31 +41,33 @@ const revision = () => ({
 });
 
 function setup(options: { stale?: boolean; entryError?: boolean } = {}) {
-  const query = jest.fn(async (sql: string, _params?: unknown[]) => {
-    if (sql.includes('FROM user_professors'))
-      return { rows: [{ id: user.id, employee_id: 'P1' }] };
-    if (sql.includes('FOR UPDATE'))
-      return {
-        rows: options.stale
-          ? []
-          : [
-              {
-                id: 'report-id',
-                submission_reference: 'AR-original',
-                workflow_snapshot: [stage],
-                submission_payload: { attachmentFiles: [original] },
-              },
-            ],
-      };
-    if (sql.includes('UPDATE accomplishment_reports'))
-      return { rows: [{ id: 'report-id' }] };
-    if (options.entryError && sql.includes('INSERT INTO report_entries'))
-      throw new Error('entry insert failed');
-    return { rows: [] };
-  });
+  const query = jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(
+    (sql) => {
+      if (sql.includes('FROM user_professors'))
+        return Promise.resolve({ rows: [{ id: user.id, employee_id: 'P1' }] });
+      if (sql.includes('FOR UPDATE'))
+        return Promise.resolve({
+          rows: options.stale
+            ? []
+            : [
+                {
+                  id: 'report-id',
+                  submission_reference: 'AR-original',
+                  workflow_snapshot: [stage],
+                  submission_payload: { attachmentFiles: [original] },
+                },
+              ],
+        });
+      if (sql.includes('UPDATE accomplishment_reports'))
+        return Promise.resolve({ rows: [{ id: 'report-id' }] });
+      if (options.entryError && sql.includes('INSERT INTO report_entries'))
+        return Promise.reject(new Error('entry insert failed'));
+      return Promise.resolve({ rows: [] });
+    },
+  );
   const release = jest.fn();
   const database = {
-    getClient: () => ({ connect: async () => ({ query, release }) }),
+    getClient: () => ({ connect: () => Promise.resolve({ query, release }) }),
   };
   const service = new ProfessorSubmissionsService(
     database as never,

@@ -749,7 +749,8 @@ export class AuditService {
   async remove(id: string) {
     const isDtr = id.startsWith('dtr-');
     const submissionId = isDtr ? id.slice(4) : id;
-    if (!isUUID(submissionId)) throw new NotFoundException('Audit log not found');
+    if (!isUUID(submissionId))
+      throw new NotFoundException('Audit log not found');
 
     const table = isDtr ? 'dtr_submissions' : 'accomplishment_reports';
     const result = await this.client.query(

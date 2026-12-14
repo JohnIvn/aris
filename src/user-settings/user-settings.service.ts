@@ -162,7 +162,9 @@ export class UserSettingsService {
 
       if (user.role === 'professor' && data.default_campus !== undefined) {
         const campus = this.text(data.default_campus).toLowerCase();
-        if (!['congress', 'south', 'camarin', 'bagong silang'].includes(campus)) {
+        if (
+          !['congress', 'south', 'camarin', 'bagong silang'].includes(campus)
+        ) {
           return this.invalid('Choose a valid default campus');
         }
         params.push(campus);

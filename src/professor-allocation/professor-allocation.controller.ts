@@ -140,20 +140,38 @@ export class MyAllocationScheduleController {
   constructor(private readonly service: ProfessorAllocationService) {}
 
   @Get('schedule')
-  async schedule(@Req() request: AllocationRequest, @Query('date') date: string) {
+  async schedule(
+    @Req() request: AllocationRequest,
+    @Query('date') date: string,
+  ) {
     if (!request.user.id || request.user.role !== 'professor') {
       throw new ForbiddenException('A professor account is required.');
     }
     const start = new Date(date + 'T00:00:00Z');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(start.getTime()) ||
-        start.toISOString().slice(0, 10) !== date) {
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(start.getTime()) ||
+      start.toISOString().slice(0, 10) !== date
+    ) {
       throw new BadRequestException('A valid reporting date is required.');
     }
-    const filters = { ...detectAcademicTerm(start), professor_id: request.user.id, page_size: '100' };
-    const slots: { day_of_week: string; start_time: string; end_time: string }[] = [];
+    const filters = {
+      ...detectAcademicTerm(start),
+      professor_id: request.user.id,
+      page_size: '100',
+    };
+    const slots: {
+      day_of_week: string;
+      start_time: string;
+      end_time: string;
+    }[] = [];
     for (let page = 1; ; page++) {
-      const result = await this.service.list({ ...filters, page: String(page) });
-      for (const allocation of result.items) slots.push(...allocation.schedules);
+      const result = await this.service.list({
+        ...filters,
+        page: String(page),
+      });
+      for (const allocation of result.items)
+        slots.push(...allocation.schedules);
       if (page >= result.pages) return slots;
     }
   }

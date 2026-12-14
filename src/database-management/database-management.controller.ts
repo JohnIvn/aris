@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { CurrentUser } from '../lib/decorators/cookie-decorator';
 import type { UserSession } from '../lib/data/interfaces';
 import { JwtCookieGuard } from '../lib/guards/jwt.guard';
@@ -14,6 +24,15 @@ export class DatabaseManagementController {
   @Get('backups')
   listBackups() {
     return this.service.listBackups();
+  }
+
+  @Post('backups/:id/download')
+  @Header('Cache-Control', 'no-store')
+  downloadBackup(
+    @CurrentUser() user: UserSession,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.downloadBackup(user, id);
   }
 
   @Get('metrics')

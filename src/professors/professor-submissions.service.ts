@@ -512,7 +512,9 @@ export class ProfessorSubmissionsService {
               const unitVal = parseInt(row[2], 10) || 0;
               const day = String(row[3] || '');
               const timeStr = String(row[4] || '');
-              const campusVal = parseCampus(String(row[5] || '').trim() || prof.default_campus);
+              const campusVal = parseCampus(
+                String(row[5] || '').trim() || prof.default_campus,
+              );
 
               const days = day
                 .split('|')
@@ -722,7 +724,9 @@ export class ProfessorSubmissionsService {
         params,
       );
       const loggedDays = new Set(dtr.rows.map((row) => row.day));
-      const punchDays = punches.rows.filter((row) => !loggedDays.has(row.shift_date));
+      const punchDays = punches.rows.filter(
+        (row) => !loggedDays.has(row.shift_date),
+      );
       if (!dtr.rows.length && !punchDays.length) {
         await client.query('ROLLBACK');
         return ErrorHandler('No DTR records exist for this period', 400);
@@ -734,7 +738,8 @@ export class ProfessorSubmissionsService {
           '',
         );
       const exportFile = data.record?.exportFile;
-      const attachmentName = exportFile?.name || `DTR_${name || 'Faculty'}_Logged.xlsx`;
+      const attachmentName =
+        exportFile?.name || `DTR_${name || 'Faculty'}_Logged.xlsx`;
       const dtrStagesRes = await client.query(
         `SELECT id, stage_key, label, role_name, stage_order, document_type, color, description, is_final
            FROM approval_stages

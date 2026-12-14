@@ -33,7 +33,8 @@ async function findUser(
 ): Promise<UserData | undefined> {
   const key = value?.trim();
   if (!key) return undefined;
-  const predicate = column === 'id' ? 'id = $1' : `LOWER(${column}) = LOWER($1)`;
+  const predicate =
+    column === 'id' ? 'id = $1' : `LOWER(${column}) = LOWER($1)`;
   // Role tables have different profile columns. Read the matching row in its native shape.
   for (const memberRole of USER_ROLES) {
     if (role && memberRole !== role) continue;

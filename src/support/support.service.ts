@@ -82,11 +82,7 @@ export class SupportService {
             ) u WHERE u.id = opened_by
           ), 'Unknown user') AS requester
       `,
-      [
-        user.id,
-        dto.subject.trim(),
-        dto.description.trim(),
-      ],
+      [user.id, dto.subject.trim(), dto.description.trim()],
     );
     return this.toTicket(result.rows[0]);
   }
@@ -124,11 +120,7 @@ export class SupportService {
             ) u WHERE u.id = opened_by
           ), 'Unknown user') AS requester
       `,
-      [
-        ticketId,
-        dto.status ?? null,
-        dto.assignedTo ?? null,
-      ],
+      [ticketId, dto.status ?? null, dto.assignedTo ?? null],
     );
     if (!result.rows[0]) throw new NotFoundException('Ticket not found.');
     return this.toTicket(result.rows[0]);

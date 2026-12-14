@@ -1131,7 +1131,8 @@ export class ApprovalsService {
         const isDtrDisapproved =
           first.submission_status === 'disapproved' ||
           first.submission_status === 'rejected' ||
-          (first.submission_status !== 'approved' && first.remarks &&
+          (first.submission_status !== 'approved' &&
+            first.remarks &&
             /reject|disapprov/i.test(first.remarks) &&
             !/resubmit/i.test(first.remarks));
 
