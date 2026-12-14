@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { DatabaseService } from '../database/database.service';
 import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
 import { ListAuditDto } from './dto/audit.dto';
@@ -742,6 +743,20 @@ export class AuditService {
         ? ErrorHandler(error.message, 500)
         : ErrorHandler('Server Error', 500);
     }
+  }
+
+  async remove(id: string) {
+    const isDtr = id.startsWith('dtr-');
+    const submissionId = isDtr ? id.slice(4) : id;
+    if (!isUUID(submissionId)) throw new NotFoundException('Audit log not found');
+
+    const table = isDtr ? 'dtr_submissions' : 'accomplishment_reports';
+    const result = await this.client.query(
+      `DELETE FROM ${table} WHERE id = $1`,
+      [submissionId],
+    );
+    if (!result.rowCount) throw new NotFoundException('Audit log not found');
+    return SuccessHandler('Submission deleted', 200);
   }
 
   // --- GET SINGLE AUDIT LOG BY ID ---

@@ -885,8 +885,7 @@ export class ProfessorSubmissionsService {
         return false;
       });
 
-      // If matched submissions exist for this professor, return them; otherwise return all audit logs
-      return scoped.length > 0 ? scoped : mappedAuditRecords;
+      return user || emailQuery ? scoped : mappedAuditRecords;
     } catch (error) {
       console.error(
         '[ProfessorSubmissionsService] getSubmissions error:',
