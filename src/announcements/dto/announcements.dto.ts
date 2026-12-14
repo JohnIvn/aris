@@ -32,6 +32,10 @@ export const ANNOUNCEMENT_STATUSES = [
   'archived',
 ] as const;
 
+export type AnnouncementCategory = (typeof ANNOUNCEMENT_CATEGORIES)[number];
+export type AnnouncementAudience = (typeof ANNOUNCEMENT_AUDIENCES)[number];
+export type AnnouncementStatus = (typeof ANNOUNCEMENT_STATUSES)[number];
+
 export class CreateAnnouncementDto {
   @IsString()
   @MinLength(1)
@@ -44,10 +48,10 @@ export class CreateAnnouncementDto {
   body!: string;
 
   @IsIn(ANNOUNCEMENT_CATEGORIES)
-  category!: (typeof ANNOUNCEMENT_CATEGORIES)[number];
+  category!: AnnouncementCategory;
 
   @IsIn(ANNOUNCEMENT_AUDIENCES)
-  audience!: (typeof ANNOUNCEMENT_AUDIENCES)[number];
+  audience!: AnnouncementAudience;
 
   @IsBoolean()
   @IsOptional()
@@ -55,11 +59,16 @@ export class CreateAnnouncementDto {
 
   @IsIn(ANNOUNCEMENT_STATUSES)
   @IsOptional()
-  status?: (typeof ANNOUNCEMENT_STATUSES)[number];
+  status?: AnnouncementStatus;
+
+  /** Start date/time. Future value => announcement is held as "scheduled". */
+  @IsISO8601()
+  @IsOptional()
+  publishedAt?: string | null;
 
   @IsISO8601()
   @IsOptional()
-  expiresAt?: string;
+  expiresAt?: string | null;
 }
 
 export class UpdateAnnouncementDto {
@@ -77,11 +86,11 @@ export class UpdateAnnouncementDto {
 
   @IsIn(ANNOUNCEMENT_CATEGORIES)
   @IsOptional()
-  category?: (typeof ANNOUNCEMENT_CATEGORIES)[number];
+  category?: AnnouncementCategory;
 
   @IsIn(ANNOUNCEMENT_AUDIENCES)
   @IsOptional()
-  audience?: (typeof ANNOUNCEMENT_AUDIENCES)[number];
+  audience?: AnnouncementAudience;
 
   @IsBoolean()
   @IsOptional()
@@ -89,7 +98,11 @@ export class UpdateAnnouncementDto {
 
   @IsIn(ANNOUNCEMENT_STATUSES)
   @IsOptional()
-  status?: (typeof ANNOUNCEMENT_STATUSES)[number];
+  status?: AnnouncementStatus;
+
+  @IsISO8601()
+  @IsOptional()
+  publishedAt?: string | null;
 
   @IsISO8601()
   @IsOptional()

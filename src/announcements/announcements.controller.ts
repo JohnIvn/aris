@@ -35,8 +35,8 @@ export class AnnouncementsController {
   }
 
   @Get(':id')
-  getById(@Param('id') id: string) {
-    return this.announcementsService.getAnnouncement(id);
+  getById(@CurrentUser() user: UserSession, @Param('id') id: string) {
+    return this.announcementsService.getAnnouncement(id, user);
   }
 
   @Post()
@@ -50,8 +50,12 @@ export class AnnouncementsController {
 
   @Patch(':id')
   @Roles('admin')
-  update(@Param('id') id: string, @Body() data: UpdateAnnouncementDto) {
-    return this.announcementsService.updateAnnouncement(id, data);
+  update(
+    @CurrentUser() user: UserSession,
+    @Param('id') id: string,
+    @Body() data: UpdateAnnouncementDto,
+  ) {
+    return this.announcementsService.updateAnnouncement(id, data, user);
   }
 
   @Patch(':id/pin')
@@ -62,7 +66,7 @@ export class AnnouncementsController {
 
   @Delete(':id')
   @Roles('admin')
-  remove(@Param('id') id: string) {
-    return this.announcementsService.deleteAnnouncement(id);
+  remove(@CurrentUser() user: UserSession, @Param('id') id: string) {
+    return this.announcementsService.deleteAnnouncement(id, user);
   }
 }
