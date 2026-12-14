@@ -44,6 +44,7 @@ export class ProfessorSubmissionsController {
   }
 
   @Post('accomplishment-reports')
+  @UseGuards(JwtCookieGuard)
   createAccomplishmentReport(
     @Body() data: any,
     @CurrentUser() user?: UserSession,
@@ -52,6 +53,7 @@ export class ProfessorSubmissionsController {
   }
 
   @Post('submissions')
+  @UseGuards(JwtCookieGuard)
   createSubmission(@Body() data: any, @CurrentUser() user?: UserSession) {
     return this.submissionsService.createAccomplishmentReport(user, data);
   }

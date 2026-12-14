@@ -22,6 +22,10 @@ export interface AuditRecordPayload {
   tasks?: string;
   notes?: string;
   attachment?: string;
+  attachmentFiles?: { name: string; storedIndex: number }[];
+  templateFields?: Record<string, string>;
+  fieldOverrides?: Record<string, string>;
+  updatedAt?: string;
   exportFile?: {
     name?: string;
     mimetype?: string;
@@ -130,11 +134,13 @@ export class AuditService {
           ar.faculty_no,
           ar.period_start,
           ar.period_end,
+          to_char(ar.period_start, 'FMMonth YYYY') || CASE WHEN extract(day from ar.period_start) > 15 THEN ' II' ELSE ' I' END AS period_label,
           ar.approval_stage,
           COALESCE(ast.label, ar.approval_stage) AS stage_label,
           COALESCE(ast.stage_order, 1) AS stage_order,
           ar.remarks,
           ar.submission_status,
+          ar.submission_reference,
           ar.submission_event,
           ar.submission_notes,
           ar.submission_topics,
@@ -336,8 +342,10 @@ export class AuditService {
           payload?.tasks ||
           '';
 
-        const periodStr = `${formatDate(ar.period_start)} – ${formatDate(ar.period_end)}`;
-        const refStr = `AR-${ar.faculty_no || '000'}-${ar.id.slice(0, 8).toUpperCase()}`;
+        const periodStr = ar.period_label;
+        const refStr =
+          ar.submission_reference ||
+          `AR-${ar.faculty_no || '000'}-${ar.id.slice(0, 8).toUpperCase()}`;
 
         const { stages: arStages, isPastFlow: arIsPastFlow } =
           resolveItemStages(ar.workflow_snapshot, 'AR');
@@ -372,14 +380,12 @@ export class AuditService {
         let result: 'Approved' | 'Rejected' | 'Pending' = 'Pending';
         let action = `AR in ${stageLabel} review`;
 
-        const isDisapproved =
-          ar.submission_status === 'declined' ||
-          ar.submission_status === 'disapproved' ||
-          ar.submission_status === 'rejected' ||
-          (ar.remarks &&
-            /decline|reject|disapprov|return|flag/i.test(ar.remarks)) ||
-          (ar.submission_notes &&
-            /decline|reject|disapprov|return|flag/i.test(ar.submission_notes));
+        const isDisapproved = [
+          'declined',
+          'disapproved',
+          'rejected',
+          'returned',
+        ].includes(ar.submission_status?.toLowerCase());
 
         if (isDisapproved) {
           result = 'Rejected';
@@ -411,7 +417,6 @@ export class AuditService {
           (stageRole ? `${stageRole} Reviewer` : 'Reviewer');
 
         const remarkText =
-          ar.submission_notes ||
           ar.remarks ||
           `Current Stage: ${stageLabel} (${ar.approval_stage}) · ${
             result === 'Approved'
@@ -449,7 +454,19 @@ export class AuditService {
             tables,
             topics: topics || '—',
             tasks: tasks || '—',
-            notes: ar.remarks || undefined,
+            notes: ar.submission_notes || undefined,
+            updatedAt: ar.updated_at,
+            templateFields: payload?.templateFields,
+            fieldOverrides: payload?.fieldOverrides,
+            attachmentFiles: (payload?.attachmentFiles?.length
+              ? payload.attachmentFiles
+              : payload?.attachmentFile
+                ? [payload.attachmentFile]
+                : []
+            ).map((file: { name: string }, storedIndex: number) => ({
+              name: file.name,
+              storedIndex,
+            })),
             attachment: payload?.attachment || ar.attachment_name || undefined,
             exportFile: payload?.exportFile || undefined,
             reviewer,

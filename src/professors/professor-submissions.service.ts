@@ -1,4 +1,9 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { LoggerService } from '../logger/logger.service';
 import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
@@ -192,9 +197,13 @@ export class ProfessorSubmissionsService {
   }
 
   async createAccomplishmentReport(user: UserSession | undefined, data: any) {
+    if (data.type === 'DTR' || data.recordType?.includes('DTR')) {
+      return this.createDtrSubmission(user, data);
+    }
+    const type = 'AR';
+    const client = await this.client.connect();
     try {
-      const type: 'AR' | 'DTR' =
-        data.type === 'DTR' || data.recordType?.includes('DTR') ? 'DTR' : 'AR';
+      await client.query('BEGIN');
       const periodText = String(data.period || data.record?.period || '');
       const recordPayload = data.record || data;
       const rawReference: string =
@@ -204,215 +213,140 @@ export class ProfessorSubmissionsService {
           ? data.id
           : '') ||
         '';
-      const reference: string = rawReference || `${type}-${Date.now()}`;
+      let reference: string = rawReference || `${type}-${Date.now()}`;
       const period: string = data.period || 'Current Cycle';
       const periodStart = String(data.periodStart || '');
       const periodEnd = String(data.periodEnd || '');
       const hasPeriodDates =
         /^\d{4}-\d{2}-\d{2}$/.test(periodStart) &&
         /^\d{4}-\d{2}-\d{2}$/.test(periodEnd);
-      const units: string =
-        data.units || (type === 'AR' ? '3 courses' : '22 days');
+      const units: string = data.units || '3 courses';
       const event: string = data.event || `${type} submitted · ${period}`;
-      const userEmail =
-        user?.email ||
-        data.email ||
-        data.facultyEmail ||
-        recordPayload.email ||
-        recordPayload.facultyEmail ||
-        null;
-      const userName =
-        (user as any)?.name ||
-        data.facultyName ||
-        data.name ||
-        recordPayload.facultyName ||
-        null;
-      const userEmpId =
-        data.facultyNumber ||
-        data.employee_id ||
-        recordPayload.facultyNumber ||
-        recordPayload.employee_id ||
-        null;
+      if (!user?.id)
+        throw new BadRequestException(
+          'A signed-in faculty member and an AR are required.',
+        );
+      const identity = await client.query(
+        `SELECT id, employee_id FROM user_professors WHERE id = $1
+         UNION ALL SELECT id, employee_id FROM user_staffs WHERE id = $1 LIMIT 1`,
+        [user.id],
+      );
+      const prof = identity.rows[0];
+      if (!prof)
+        throw new BadRequestException('Faculty account could not be resolved.');
+      const profId = prof.id;
+      const employeeId = prof.employee_id;
+      const facultyNo = employeeId;
       const topics = recordPayload.topics || null;
       const notes = recordPayload.notes || null;
-
-      const prof = await this.resolveProfessor(
-        user,
-        userEmail,
-        userName,
-        userEmpId,
-      );
-      const profId = prof?.id || '00000000-0000-0000-0000-000000000001';
-      const employeeId = prof?.employee_id || userEmpId || 'P00001';
-      const facultyNo =
-        recordPayload.facultyNumber || prof?.employee_id || employeeId;
+      let stage: any;
 
       let reportId: string | null = null;
 
       // 1. Primary insert or update directly into accomplishment_reports & report_entries
-      if (type === 'AR') {
-        const arRange = getHalfMonthRange(periodText);
-        if (!arRange && !hasPeriodDates) {
-          return ErrorHandler(
-            'AR period must use Month YYYY I or Month YYYY II',
-            400,
-          );
-        }
-
-        const finalPeriodStart = hasPeriodDates
-          ? periodStart
-          : arRange!.periodStart;
-        const finalPeriodEnd = hasPeriodDates ? periodEnd : arRange!.periodEnd;
-
-        let existingReportId: string | null =
-          (data.report_id &&
-          typeof data.report_id === 'string' &&
-          data.report_id.includes('-') &&
-          data.report_id.length === 36
-            ? data.report_id
-            : null) ||
-          (data.id &&
-          typeof data.id === 'string' &&
-          data.id.includes('-') &&
-          data.id.length === 36
-            ? data.id
-            : null) ||
-          (recordPayload.id &&
-          typeof recordPayload.id === 'string' &&
-          recordPayload.id.includes('-') &&
-          recordPayload.id.length === 36
-            ? recordPayload.id
-            : null) ||
-          (recordPayload.report_id &&
-          typeof recordPayload.report_id === 'string' &&
-          recordPayload.report_id.includes('-') &&
-          recordPayload.report_id.length === 36
-            ? recordPayload.report_id
-            : null);
-
-        if (!existingReportId && reference) {
-          const subCheck = await this.client.query(
-            `SELECT id FROM accomplishment_reports
-              WHERE submission_reference = $1
-              LIMIT 1`,
-            [reference],
-          );
-          if (subCheck.rows.length > 0 && subCheck.rows[0].id) {
-            existingReportId = subCheck.rows[0].id;
-          }
-        }
-
-        if (!existingReportId && reference && reference.startsWith('AR-')) {
-          const parts = reference.split('-');
-          const shortId = parts[parts.length - 1];
-          if (shortId && shortId.length >= 6) {
-            const arCheck = await this.client.query(
-              `SELECT id FROM accomplishment_reports WHERE id::text ILIKE $1 || '%' LIMIT 1`,
-              [shortId],
-            );
-            if (arCheck.rows.length > 0) {
-              existingReportId = arCheck.rows[0].id;
-            }
-          }
-        }
-
-        if (!existingReportId && (data.is_revision || data.isRevision)) {
-          const revCheck = await this.client.query(
-            `SELECT id FROM accomplishment_reports 
-              WHERE (user_id = $1 OR employee_id = $2 OR faculty_no = $3)
-                AND (
-                  submission_status IN ('disapproved', 'rejected')
-                  OR remarks ILIKE '%disapprov%'
-                  OR remarks ILIKE '%reject%'
-                  OR remarks ILIKE '%correction%'
-                )
-              ORDER BY updated_at DESC LIMIT 1`,
-            [profId, employeeId, facultyNo],
-          );
-          if (revCheck.rows.length > 0) {
-            existingReportId = revCheck.rows[0].id;
-          }
-        }
-
-        const revisionReportId = [
-          data.report_id,
-          data.id,
-          recordPayload.id,
-          recordPayload.report_id,
-        ].find(
-          (value): value is string =>
-            typeof value === 'string' &&
-            value.includes('-') &&
-            value.length === 36,
+      const arRange = getHalfMonthRange(periodText);
+      if (!arRange && !hasPeriodDates) {
+        throw new BadRequestException(
+          'AR period must use Month YYYY I or Month YYYY II',
         );
-        const isRevision =
-          data.is_revision === true || data.isRevision === true;
-        const activePeriodReport = await this.client.query(
-          `SELECT id
+      }
+
+      const finalPeriodStart = hasPeriodDates
+        ? periodStart
+        : arRange!.periodStart;
+      const finalPeriodEnd = hasPeriodDates ? periodEnd : arRange!.periodEnd;
+
+      const isRevision = data.is_revision === true || data.isRevision === true;
+      let existingReportId: string | undefined;
+      if (isRevision) {
+        const requestedId =
+          data.report_id ||
+          recordPayload.report_id ||
+          data.id ||
+          recordPayload.id;
+        const target = await client.query(
+          `SELECT id, workflow_snapshot, submission_payload, submission_reference
              FROM accomplishment_reports
-            WHERE (user_id = $1 OR employee_id = $2 OR faculty_no = $3)
-              AND period_start = $4::date
-              AND period_end = $5::date
-              AND LOWER(submission_status) NOT IN ('rejected', 'disapproved', 'returned')
-            ORDER BY updated_at DESC
-            LIMIT 1`,
-          [profId, employeeId, facultyNo, finalPeriodStart, finalPeriodEnd],
+             WHERE user_id = $1 AND period_start = $2 AND period_end = $3
+               AND (id::text = $4 OR ($4 = $5 AND submission_reference = $5))
+               AND lower(submission_status) IN ('returned','declined','rejected','disapproved')
+             FOR UPDATE`,
+          [
+            profId,
+            finalPeriodStart,
+            finalPeriodEnd,
+            requestedId || reference,
+            reference,
+          ],
         );
-        const duplicateReportId = activePeriodReport.rows[0]?.id;
-        if (
-          duplicateReportId &&
-          !(isRevision && revisionReportId === duplicateReportId)
-        ) {
+        const previous = target.rows[0];
+        if (!previous)
           throw new ConflictException(
-            'An AR for this period was already submitted.',
+            'This report is no longer available for correction. Refresh History.',
+          );
+        existingReportId = previous.id;
+        reference = previous.submission_reference || reference;
+        recordPayload.reference = reference;
+        const prior = previous.submission_payload || {};
+        const stored = prior.attachmentFiles?.length
+          ? prior.attachmentFiles
+          : prior.attachmentFile
+            ? [prior.attachmentFile]
+            : [];
+        if (Array.isArray(recordPayload.attachmentFiles)) {
+          recordPayload.attachmentFiles = recordPayload.attachmentFiles.map(
+            (file: any) => {
+              if (file.content !== undefined || file.storedIndex === undefined)
+                return file;
+              const saved = stored[file.storedIndex];
+              if (!saved || saved.name !== file.name)
+                throw new ConflictException(
+                  'The attachments have changed. Refresh History.',
+                );
+              return saved;
+            },
+          );
+          recordPayload.attachmentFile = recordPayload.attachmentFiles.find(
+            (file: any) => file.content !== undefined,
           );
         }
-
-        let repRes;
-        if (existingReportId) {
-          const resubmitRemark =
-            notes && !/disapprov|reject|return/i.test(notes)
-              ? notes
-              : 'Resubmitted with corrections. Pending review.';
-
-          let initialStageKey = 'AR-AP-STG-1';
-          let initialStageLabel = 'Checker';
-          const snapCheck = await this.client.query(
-            `SELECT workflow_snapshot FROM accomplishment_reports WHERE id = $1 LIMIT 1`,
-            [existingReportId],
+        // Older desktop clients send only newly uploaded bytes and a joined list of retained names.
+        if (
+          !Array.isArray(recordPayload.attachmentNames) &&
+          recordPayload.attachment
+        ) {
+          const incoming = recordPayload.attachmentFiles ?? [];
+          const labels = ', ' + recordPayload.attachment + ', ';
+          const retained = stored.filter(
+            (file: { name: string }) =>
+              labels.includes(', ' + file.name + ', ') &&
+              !incoming.some(
+                (item: { name: string }) => item.name === file.name,
+              ),
           );
-          if (
-            snapCheck.rows.length > 0 &&
-            snapCheck.rows[0].workflow_snapshot
-          ) {
-            const rawSnap = snapCheck.rows[0].workflow_snapshot;
-            const parsedSnap =
-              typeof rawSnap === 'string' ? JSON.parse(rawSnap) : rawSnap;
-            const snapList = Array.isArray(parsedSnap)
-              ? parsedSnap
-              : parsedSnap?.stages;
-            if (Array.isArray(snapList) && snapList.length > 0) {
-              initialStageKey =
-                snapList[0].stage_key || snapList[0].key || initialStageKey;
-              initialStageLabel =
-                snapList[0].label || snapList[0].role_name || initialStageLabel;
-            }
-          } else {
-            const activeArCheck = await this.client.query(`
-              SELECT stage_key, label, role_name
-                FROM approval_stages
-               WHERE document_type IN ('AR', 'ALL') AND is_active = true
-               ORDER BY stage_order ASC
-               LIMIT 1
-            `);
-            if (activeArCheck.rows.length > 0) {
-              initialStageKey = activeArCheck.rows[0].stage_key;
-              initialStageLabel = activeArCheck.rows[0].label;
-            }
-          }
+          recordPayload.attachmentFiles = [...retained, ...incoming];
+          recordPayload.attachmentFile = recordPayload.attachmentFiles.find(
+            (file: any) => file.content !== undefined,
+          );
+        }
+        const snapshot = previous.workflow_snapshot;
+        stage = (Array.isArray(snapshot) ? snapshot : snapshot?.stages)?.[0];
+      }
+      let repRes;
+      if (existingReportId) {
+        if (!stage) {
+          const stages = await client.query(
+            "SELECT * FROM approval_stages WHERE document_type IN ('AR','ALL') AND is_active ORDER BY stage_order LIMIT 1",
+          );
+          stage = stages.rows[0] || {
+            stage_key: 'AR-AP-STG-1',
+            label: 'Checker',
+            stage_order: 1,
+          };
+        }
 
-          repRes = await this.client.query(
-            `
+        repRes = await client.query(
+          `
             UPDATE accomplishment_reports
                SET approval_stage = $11,
                    period_start = COALESCE($9::date, period_start),
@@ -437,78 +371,78 @@ export class ProfessorSubmissionsService {
              WHERE id = $8
              RETURNING id;
             `,
-            [
-              resubmitRemark,
-              reference,
-              event,
-              units,
-              topics,
-              notes,
-              JSON.stringify(recordPayload),
-              existingReportId,
-              finalPeriodStart,
-              finalPeriodEnd,
-              initialStageKey,
-              initialStageLabel,
-            ],
+          [
+            'Resubmitted with corrections. Pending review.',
+            reference,
+            event,
+            units,
+            topics,
+            notes,
+            JSON.stringify(recordPayload),
+            existingReportId,
+            finalPeriodStart,
+            finalPeriodEnd,
+            stage.stage_key || stage.key,
+            stage.label || stage.role_name,
+          ],
+        );
+        if (repRes.rows.length > 0) {
+          reportId = repRes.rows[0].id;
+          await client.query(
+            `DELETE FROM report_entries WHERE report_id = $1`,
+            [reportId],
           );
-          if (repRes.rows.length > 0) {
-            reportId = repRes.rows[0].id;
-            await this.client.query(
-              `DELETE FROM report_entries WHERE report_id = $1`,
-              [reportId],
-            );
-          }
         }
+      }
 
-        if (!reportId) {
-          const arStagesRes = await this.client.query(
-            `SELECT id, stage_key, label, role_name, stage_order, document_type, color, description, is_final
+      if (!reportId) {
+        const arStagesRes = await client.query(
+          `SELECT id, stage_key, label, role_name, stage_order, document_type, color, description, is_final
                FROM approval_stages
               WHERE is_active = TRUE AND (document_type = 'AR' OR document_type = 'ALL')
               ORDER BY stage_order ASC`,
-          );
-          const activeArStages =
-            arStagesRes.rows.length > 0
-              ? arStagesRes.rows
-              : [
-                  {
-                    stage_key: 'AR-AP-STG-1',
-                    label: 'Checker',
-                    role_name: 'Checker',
-                    stage_order: 1,
-                    color: '#3a7d4e',
-                    is_final: false,
-                  },
-                  {
-                    stage_key: 'AR-AP-STG-2',
-                    label: 'Secretary',
-                    role_name: 'Secretary',
-                    stage_order: 2,
-                    color: '#3f8ecc',
-                    is_final: false,
-                  },
-                  {
-                    stage_key: 'AR-AP-STG-3',
-                    label: 'HR',
-                    role_name: 'HR',
-                    stage_order: 3,
-                    color: '#8a63c4',
-                    is_final: false,
-                  },
-                  {
-                    stage_key: 'AR-AP-STG-4',
-                    label: 'Accounting',
-                    role_name: 'Accounting',
-                    stage_order: 4,
-                    color: '#d99a2b',
-                    is_final: true,
-                  },
-                ];
-          const initialStage = activeArStages[0];
+        );
+        const activeArStages =
+          arStagesRes.rows.length > 0
+            ? arStagesRes.rows
+            : [
+                {
+                  stage_key: 'AR-AP-STG-1',
+                  label: 'Checker',
+                  role_name: 'Checker',
+                  stage_order: 1,
+                  color: '#3a7d4e',
+                  is_final: false,
+                },
+                {
+                  stage_key: 'AR-AP-STG-2',
+                  label: 'Secretary',
+                  role_name: 'Secretary',
+                  stage_order: 2,
+                  color: '#3f8ecc',
+                  is_final: false,
+                },
+                {
+                  stage_key: 'AR-AP-STG-3',
+                  label: 'HR',
+                  role_name: 'HR',
+                  stage_order: 3,
+                  color: '#8a63c4',
+                  is_final: false,
+                },
+                {
+                  stage_key: 'AR-AP-STG-4',
+                  label: 'Accounting',
+                  role_name: 'Accounting',
+                  stage_order: 4,
+                  color: '#d99a2b',
+                  is_final: true,
+                },
+              ];
+        stage = activeArStages[0];
 
-          repRes = await this.client.query(
-            `
+        repRes = await client.query(
+          `
             INSERT INTO accomplishment_reports (
               user_id, employee_id, faculty_no, period_start, period_end, approval_stage, remarks, workflow_snapshot, created_at, updated_at
             ) VALUES (
@@ -516,21 +450,21 @@ export class ProfessorSubmissionsService {
             )
             RETURNING id;
             `,
-            [
-              profId,
-              employeeId,
-              facultyNo,
-              notes || 'Submitted from ARIS Desktop',
-              finalPeriodStart,
-              finalPeriodEnd,
-              initialStage.stage_key,
-              JSON.stringify(activeArStages),
-            ],
-          );
-          reportId = repRes.rows[0]?.id || null;
-          if (reportId) {
-            await this.client.query(
-              `UPDATE accomplishment_reports
+          [
+            profId,
+            employeeId,
+            facultyNo,
+            notes || 'Submitted from ARIS Desktop',
+            finalPeriodStart,
+            finalPeriodEnd,
+            stage.stage_key,
+            JSON.stringify(activeArStages),
+          ],
+        );
+        reportId = repRes.rows[0]?.id || null;
+        if (reportId) {
+          await client.query(
+            `UPDATE accomplishment_reports
                   SET submission_status = 'pending',
                       submission_reference = $1,
                       submission_event = $2,
@@ -542,40 +476,55 @@ export class ProfessorSubmissionsService {
                       current_stage = $7,
                       current_since = NOW()
                 WHERE id = $8`,
-              [
-                reference,
-                event,
-                units,
-                topics,
-                notes,
-                JSON.stringify(recordPayload),
-                initialStage.label,
-                reportId,
-              ],
-            );
-          }
+            [
+              reference,
+              event,
+              units,
+              topics,
+              notes,
+              JSON.stringify(recordPayload),
+              stage.label,
+              reportId,
+            ],
+          );
         }
+      }
 
-        if (reportId && Array.isArray(recordPayload.tables)) {
-          for (const tbl of recordPayload.tables) {
-            const courseTitle = tbl.title || 'Course';
-            const courseTopics = tbl.topics || recordPayload.topics || '';
-            const courseTasks = tbl.tasks || recordPayload.tasks || '';
-            if (Array.isArray(tbl.rows)) {
-              for (const row of tbl.rows) {
-                const code = String(row[0] || '').trim();
-                const section = String(row[1] || '').trim();
-                const sectionInfo = parseSection(section);
-                const unitVal = parseInt(row[2], 10) || 0;
-                const day = String(row[3] || '');
-                const timeStr = String(row[4] || '');
-                const campusVal = parseCampus(String(row[5] || ''));
+      if (reportId && Array.isArray(recordPayload.tables)) {
+        for (const tbl of recordPayload.tables) {
+          const courseTitle = tbl.title || 'Course';
+          const courseTopics = tbl.topics || recordPayload.topics || '';
+          const courseTasks = tbl.tasks || recordPayload.tasks || '';
+          if (Array.isArray(tbl.rows)) {
+            const dates = [
+              ...new Set<string>(
+                String(tbl.datesHeld || tbl.meta || '')
+                  .split(',')
+                  .map((value) => value.trim())
+                  .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value)),
+              ),
+            ];
+            const unmatchedDates = new Set(dates);
+            for (const row of tbl.rows) {
+              const code = String(row[0] || '').trim();
+              const section = String(row[1] || '').trim();
+              const sectionInfo = parseSection(section);
+              const unitVal = parseInt(row[2], 10) || 0;
+              const day = String(row[3] || '');
+              const timeStr = String(row[4] || '');
+              const campusVal = parseCampus(String(row[5] || ''));
 
-                const [startRaw, endRaw] = timeStr.includes('–')
-                  ? timeStr.split('–')
-                  : timeStr.includes('-')
-                    ? timeStr.split('-')
-                    : [timeStr, ''];
+              const days = day
+                .split('|')
+                .map((value) => value.trim().toUpperCase());
+              const ranges = timeStr.split('|').map((value) => value.trim());
+              for (const [index, scheduledDay] of days.entries()) {
+                const range = ranges[index] || ranges[0];
+                const [startRaw, endRaw] = range.includes('–')
+                  ? range.split('–')
+                  : range.includes('-')
+                    ? range.split('-')
+                    : [range, ''];
 
                 const shiftStart = parseSqlTime(startRaw, '08:00:00');
                 const shiftEnd = parseSqlTime(endRaw, '11:00:00');
@@ -590,39 +539,57 @@ export class ProfessorSubmissionsService {
                   calculatedHours = Number(unitVal);
                 }
 
-                await this.client.query(
-                  `
+                const heldDates = dates.filter((date) => {
+                  const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
+                  return (
+                    ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][
+                      weekday
+                    ] === scheduledDay.slice(0, 3)
+                  );
+                });
+                for (const classDate of dates.length ? heldDates : [null]) {
+                  if (classDate) unmatchedDates.delete(classDate);
+                  await client.query(
+                    `
                   INSERT INTO report_entries (
                     report_id, course, code, program, year, section, units, day,
                     shift_hours, shift_start, shift_end, campus, class_date, topics, description
                   ) VALUES (
                     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-                    $12, CURRENT_DATE, $13, $14
+                    $12, $15::date, $13, $14
                   )
                   `,
-                  [
-                    reportId,
-                    courseTitle,
-                    code,
-                    sectionInfo.program,
-                    sectionInfo.year,
-                    sectionInfo.section,
-                    unitVal,
-                    day,
-                    calculatedHours,
-                    shiftStart,
-                    shiftEnd,
-                    campusVal,
-                    courseTopics,
-                    courseTasks,
-                  ],
-                );
+                    [
+                      reportId,
+                      courseTitle,
+                      code,
+                      sectionInfo.program,
+                      sectionInfo.year,
+                      sectionInfo.section,
+                      unitVal,
+                      scheduledDay,
+                      calculatedHours,
+                      shiftStart,
+                      shiftEnd,
+                      campusVal,
+                      courseTopics,
+                      courseTasks,
+                      classDate,
+                    ],
+                  );
+                }
               }
+            }
+            if (unmatchedDates.size > 0) {
+              throw new BadRequestException(
+                `${courseTitle}: add a schedule row for the class held on ${[...unmatchedDates].join(', ')} or correct the held date.`,
+              );
             }
           }
         }
       }
 
+      await client.query('COMMIT');
       return SuccessHandler(
         'Accomplishment report submitted successfully',
         201,
@@ -633,28 +600,32 @@ export class ProfessorSubmissionsService {
           period,
           units,
           status: 'Pending',
-          stage: 'Checker',
-          stage_role: 'Checker',
-          stage_key: 'AR-AP-STG-1',
-          approval_stage: 'AR-AP-STG-1',
-          stage_order: 1,
-          currentStage: 'Checker',
+          stage: stage.label || stage.role_name,
+          stage_role: stage.role_name || stage.label,
+          stage_key: stage.stage_key || stage.key,
+          approval_stage: stage.stage_key || stage.key,
+          stage_order: stage.stage_order,
+          currentStage: stage.label || stage.role_name,
           submitted: formatDisplayDate(new Date()),
           event,
           record: recordPayload,
         },
       );
     } catch (error) {
+      await client.query('ROLLBACK');
       console.error(
         '[ProfessorSubmissionsService] Error recording accomplishment report:',
         error,
       );
-      if (error instanceof ConflictException) {
+      if (error instanceof HttpException) {
         throw error;
       }
       if (
         error?.code === '23505' &&
-        error?.constraint === 'idx_accomplishment_reports_active_half_period'
+        [
+          'idx_accomplishment_reports_active_half_period',
+          'uq_ar_user_period_active',
+        ].includes(error?.constraint)
       ) {
         throw new ConflictException(
           'An AR for this period was already submitted.',
@@ -666,6 +637,8 @@ export class ProfessorSubmissionsService {
           : 'Failed to record accomplishment report',
         500,
       );
+    } finally {
+      client.release();
     }
   }
 

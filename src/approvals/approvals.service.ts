@@ -970,21 +970,15 @@ export class ApprovalsService {
           currentStageObj?.is_final || currentStageIndex === stages.length - 1,
         );
 
-        const isDisapproved =
-          ar.submission_status === 'disapproved' ||
-          ar.submission_status === 'rejected' ||
-          (ar.submission_status !== 'approved' &&
-            ar.remarks &&
-            /reject|disapprov/i.test(ar.remarks) &&
-            !/resubmit/i.test(ar.remarks));
-
+        const isDisapproved = [
+          'declined',
+          'disapproved',
+          'rejected',
+          'returned',
+        ].includes(ar.submission_status?.toLowerCase());
         const isResubmitted =
-          !isDisapproved &&
           ar.submission_status === 'pending' &&
-          (Boolean(
-            ar.submission_event && /resubmit/i.test(ar.submission_event),
-          ) ||
-            Boolean(ar.remarks && /resubmit/i.test(ar.remarks)));
+          /resubmit/i.test(ar.submission_event || '');
 
         let status: StatusKind = 'Pending';
         let action = `AR submitted · ${stageLabel}`;
@@ -1042,14 +1036,7 @@ export class ApprovalsService {
             tables,
             topics: topics || '—',
             tasks: tasks || '—',
-            notes: isDisapproved
-              ? ar.remarks || 'Returned to faculty for correction.'
-              : isResubmitted
-                ? ar.remarks &&
-                  !/disapprov|reject|returned to the faculty/i.test(ar.remarks)
-                  ? ar.remarks
-                  : 'Resubmitted with corrections. Pending review.'
-                : ar.remarks || undefined,
+            notes: ar.submission_notes || undefined,
             attachment: payload?.attachment || ar.attachment_name || undefined,
             exportFile: payload?.exportFile || undefined,
             reviewer,

@@ -36,7 +36,7 @@ export interface ReportEntryData {
   shift_start: string;
   shift_end: string;
   campus: Campus;
-  class_date: string;
+  class_date: string | null;
   topics: string;
   description: string | null;
   created_at: string;
