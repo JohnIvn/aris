@@ -52,6 +52,12 @@ export class ProfessorSubmissionsController {
     return this.submissionsService.createAccomplishmentReport(user, data);
   }
 
+  @Get('accomplishment-reports/active-periods')
+  @UseGuards(JwtCookieGuard)
+  activeArPeriods(@CurrentUser() user: UserSession) {
+    return this.submissionsService.getActiveArPeriods(user);
+  }
+
   @Post('submissions')
   @UseGuards(JwtCookieGuard)
   createSubmission(@Body() data: any, @CurrentUser() user?: UserSession) {

@@ -14,6 +14,7 @@ export interface AuditRecordTable {
 
 export interface AuditRecordPayload {
   period: string;
+  periodStart?: string;
   reference: string;
   facultyName: string;
   facultyNumber: string;
@@ -204,7 +205,7 @@ export class AuditService {
       const dtrRes = await this.client.query(`
         SELECT
           ds.id AS submission_id,
-          ds.period_start,
+          ds.period_start, ds.period_start::text AS period_start_key,
           ds.period_end,
           ds.approval_stage,
           COALESCE(
@@ -596,6 +597,7 @@ export class AuditService {
           record: {
             period: periodStr,
             reference: refStr,
+            periodStart: first.period_start_key,
             facultyName: first.faculty_name,
             facultyNumber: first.employee_id || '—',
             college: first.department || '—',

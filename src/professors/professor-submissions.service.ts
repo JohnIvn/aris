@@ -785,39 +785,43 @@ export class ProfessorSubmissionsService {
             ];
       const initialDtrStage = activeDtrStages[0];
 
-      const result = await client.query(
-        `INSERT INTO dtr_submissions (
+      const isRevision = data.is_revision === true;
+      const values = [
+        ...params,
+        initialDtrStage.stage_key,
+        initialDtrStage.label,
+        attachmentName,
+        JSON.stringify(activeDtrStages),
+        JSON.stringify(punchDays),
+        JSON.stringify(exportFile ?? null),
+      ];
+      const writeSubmission = isRevision
+        ? `UPDATE dtr_submissions SET
+             approval_stage = $4, current_stage = $5, status = 'pending',
+             remarks = 'Resubmitted for verification.', attachment_name = $6,
+             workflow_snapshot = $7::jsonb, punch_days = $8::jsonb, export_file = $9::jsonb,
+             submitted_at = NOW(), updated_at = NOW()
+           WHERE professor_id = $1 AND period_start = $2::date AND period_end = $3::date
+             AND id::text = $10 AND status IN ('disapproved', 'rejected')`
+        : `INSERT INTO dtr_submissions (
            professor_id, period_start, period_end, approval_stage, current_stage, status,
            remarks, attachment_name, workflow_snapshot, punch_days, export_file, submitted_at, updated_at
          ) VALUES ($1, $2::date, $3::date, $4, $5, 'pending',
            'Submitted for initial verification.', $6, $7::jsonb, $8::jsonb, $9::jsonb, NOW(), NOW())
-         ON CONFLICT (professor_id, period_start, period_end)
-         DO UPDATE SET
-           approval_stage = EXCLUDED.approval_stage,
-           current_stage = EXCLUDED.current_stage,
-           status = 'pending',
-           remarks = 'Submitted for initial verification.',
-           attachment_name = EXCLUDED.attachment_name,
-           workflow_snapshot = EXCLUDED.workflow_snapshot,
-           punch_days = EXCLUDED.punch_days,
-           export_file = EXCLUDED.export_file,
-           submitted_at = NOW(),
-           updated_at = NOW()
+         ON CONFLICT (professor_id, period_start, period_end) DO NOTHING`;
+      if (isRevision) values.push(String(data.id ?? '').replace(/^dtr-/i, ''));
+      const result = await client.query(
+        `${writeSubmission}
          RETURNING id, period_start, period_end, approval_stage, status,
                    remarks, attachment_name, submitted_at`,
-        [
-          user.id,
-          periodStart,
-          periodEnd,
-          initialDtrStage.stage_key,
-          initialDtrStage.label,
-          attachmentName,
-          JSON.stringify(activeDtrStages),
-          JSON.stringify(punchDays),
-          JSON.stringify(exportFile ?? null),
-        ],
+        values,
       );
       const submission = result.rows[0];
+      if (!submission) {
+        throw new ConflictException(isRevision
+          ? 'This DTR is no longer available for correction. Refresh History.'
+          : 'A DTR for this half-month was already submitted.');
+      }
 
       await client.query(
         'DELETE FROM dtr_submission_entries WHERE submission_id = $1',
@@ -936,6 +940,17 @@ export class ProfessorSubmissionsService {
       );
       return [];
     }
+  }
+
+  async getActiveArPeriods(user: UserSession): Promise<string[]> {
+    const { rows } = await this.client.query<{ period_start: string }>(
+      `SELECT DISTINCT period_start::text AS period_start
+         FROM accomplishment_reports
+        WHERE user_id = $1
+          AND lower(submission_status) NOT IN ('rejected', 'returned', 'disapproved', 'declined')`,
+      [user.id],
+    );
+    return rows.map((row) => row.period_start);
   }
 
   async getAccomplishmentReports(
