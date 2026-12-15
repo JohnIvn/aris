@@ -4,6 +4,25 @@ import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
 import { SaveMeetingDto } from './dto/meetings.dto';
 import type { UserSession } from '../lib/data/interfaces';
 
+const MANILA_TZ = 'Asia/Manila';
+const fmtManilaTime = (d: Date) =>
+  d.toLocaleTimeString('en-US', {
+    timeZone: MANILA_TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+const fmtManilaDate = (d: Date) =>
+  d.toLocaleDateString('en-US', {
+    timeZone: MANILA_TZ,
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+const manilaDateKey = (d: Date) =>
+  d.toLocaleDateString('en-CA', { timeZone: MANILA_TZ }); // YYYY-MM-DD
+const manilaTimeKey = (d: Date) =>
+  d.toLocaleTimeString('en-GB', { timeZone: MANILA_TZ, hour12: false }); // HH:MM:SS
+
 @Injectable()
 export class MeetingsService {
   constructor(private readonly databaseService: DatabaseService) {}
@@ -96,12 +115,9 @@ export class MeetingsService {
       if (durationMins === undefined || durationMins === null) {
         durationMins = Math.max(0, Math.ceil(durationSecs / 60));
       }
-
-      const meetingDate =
-        dto.meeting_date || startedAtDate.toISOString().split('T')[0];
-      const startTime =
-        dto.start_time || startedAtDate.toTimeString().split(' ')[0];
-      const endTime = dto.end_time || endedAtDate.toTimeString().split(' ')[0];
+      const meetingDate = dto.meeting_date || manilaDateKey(startedAtDate);
+      const startTime = dto.start_time || manilaTimeKey(startedAtDate);
+      const endTime = dto.end_time || manilaTimeKey(endedAtDate);
       const info = dto.info || null;
 
       const transcriptJson = dto.transcript
@@ -470,25 +486,17 @@ export class MeetingsService {
           endStr &&
           !isNaN(startStr.getTime()) &&
           !isNaN(endStr.getTime())
-            ? `${startStr.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} – ${endStr.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+            ? `${fmtManilaTime(startStr)} – ${fmtManilaTime(endStr)}`
             : `${row.start_time || ''} – ${row.end_time || ''}`;
 
         let dateDisplay = 'Recent';
-        if (row.meeting_date) {
+        if (startStr && !isNaN(startStr.getTime())) {
+          dateDisplay = fmtManilaDate(startStr);
+        } else if (row.meeting_date) {
           const d = new Date(row.meeting_date);
           dateDisplay = !isNaN(d.getTime())
-            ? d.toLocaleDateString(undefined, {
-                month: 'long',
-                day: 'numeric',
-                year: 'numeric',
-              })
+            ? fmtManilaDate(d)
             : String(row.meeting_date);
-        } else if (startStr && !isNaN(startStr.getTime())) {
-          dateDisplay = startStr.toLocaleDateString(undefined, {
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          });
         }
 
         let parsedParticipants = Array.isArray(row.participants)
