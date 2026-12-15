@@ -9,6 +9,7 @@ import { LoggerService } from '../logger/logger.service';
 import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
 import type { UserSession } from '../lib/data/interfaces';
 import { AuditService } from '../audit/audit.service';
+import { ALLOCATION_CONFIG } from '../professor-allocation/allocation-rules';
 
 export interface HistoryRecord {
   id: string;
@@ -1132,18 +1133,92 @@ export class ProfessorSubmissionsService {
       }
 
       const query = `
-        SELECT DISTINCT
+        SELECT
                c.id,
                c.code,
                c.title,
                c.units,
                c.department_name,
                c.description,
-               c.is_active
-          FROM professor_allocations pa
-          JOIN curriculum_courses c ON c.id = pa.course_id
-         WHERE pa.professor_id = $1
-           AND c.is_active = true
+               c.is_active,
+               COALESCE(allocation_data.allocations, '[]'::json) AS allocations
+          FROM curriculum_courses c
+          LEFT JOIN LATERAL (
+            SELECT JSON_AGG(
+                     JSON_BUILD_OBJECT(
+                       'id', pa.id,
+                       'program_code', p.code,
+                       'program_name', p.name,
+                       'year_level', pa.year_level,
+                       'section', pa.section,
+                       'course_units', pa.course_units,
+                       'class_type', pa.class_type,
+                       'room', pa.room,
+                       'academic_year', pa.academic_year,
+                       'semester', pa.semester,
+                       'schedules', COALESCE(
+                         schedule_data.schedules,
+                         legacy_schedule_data.schedules,
+                         '[]'::json
+                       )
+                     )
+                     ORDER BY pa.academic_year DESC, pa.semester,
+                              p.code, pa.year_level, pa.section
+                   ) AS allocations
+              FROM professor_allocations pa
+              JOIN programs p ON p.id = pa.program_id
+              LEFT JOIN LATERAL (
+                SELECT JSON_AGG(
+                         JSON_BUILD_OBJECT(
+                           'day_of_week', schedule.day_of_week,
+                           'start_time', TO_CHAR(schedule.start_time, 'HH24:MI'),
+                           'end_time', TO_CHAR(schedule.end_time, 'HH24:MI'),
+                           'hours', schedule.hours,
+                           'sequence_number', schedule.schedule_order
+                         ) ORDER BY schedule.schedule_order
+                       ) AS schedules
+                  FROM allocation_schedules schedule
+                 WHERE schedule.allocation_id = pa.id
+              ) schedule_data ON TRUE
+              LEFT JOIN LATERAL (
+                SELECT JSON_AGG(
+                         JSON_BUILD_OBJECT(
+                           'day_of_week', legacy.day_of_week,
+                           'start_time', TO_CHAR(pa.start_time, 'HH24:MI'),
+                           'end_time', TO_CHAR(
+                             pa.start_time + (duration.hours * INTERVAL '1 hour'),
+                             'HH24:MI'
+                           ),
+                           'hours', duration.hours,
+                           'sequence_number', legacy.ordinality
+                         ) ORDER BY legacy.ordinality
+                       ) AS schedules
+                  FROM UNNEST(pa.day_of_week) WITH ORDINALITY
+                    AS legacy(day_of_week, ordinality)
+                  CROSS JOIN LATERAL (
+                    SELECT CASE
+                             WHEN c.units <= ${ALLOCATION_CONFIG.maxSessionHours}
+                               THEN c.units
+                             WHEN legacy.ordinality = 1
+                               THEN ${ALLOCATION_CONFIG.maxSessionHours}
+                             ELSE c.units - ${ALLOCATION_CONFIG.maxSessionHours}
+                           END AS hours
+                  ) duration
+                 WHERE pa.start_time IS NOT NULL
+                   AND legacy.ordinality <= ${ALLOCATION_CONFIG.maxDays}
+                   AND c.units BETWEEN 1 AND
+                       ${ALLOCATION_CONFIG.maxDays * ALLOCATION_CONFIG.maxSessionHours}
+              ) legacy_schedule_data ON TRUE
+             WHERE pa.professor_id = $1
+               AND pa.course_id = c.id
+          ) allocation_data ON TRUE
+         WHERE c.is_active = true
+           AND EXISTS (
+             SELECT 1
+               FROM professor_allocations pa
+              WHERE pa.professor_id = $1
+                AND pa.course_id = c.id
+           )
          ORDER BY c.code ASC
       `;
 
