@@ -1,3 +1,4 @@
+import { RequirePermission } from '../staff/staff-permissions';
 import {
   Body,
   Controller,
@@ -23,6 +24,10 @@ import { SupportService } from './support.service';
 @UseGuards(JwtCookieGuard)
 export class SupportController {
   constructor(private readonly supportService: SupportService) {}
+
+  @Get('ticket-assignees')
+  @RequirePermission('manage_support_tickets')
+  assignees() { return this.supportService.ticketAssignees(); }
 
   @Get('tickets')
   listTickets(@CurrentUser() user: UserSession) {

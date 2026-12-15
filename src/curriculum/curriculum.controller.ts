@@ -24,8 +24,10 @@ import {
   UpdateRankDto,
 } from './dto/curriculum.dto';
 
+import { CurriculumWriteGuard } from './curriculum-write.guard';
+
 @Controller('curriculum')
-@UseGuards(JwtCookieGuard)
+@UseGuards(JwtCookieGuard, CurriculumWriteGuard)
 export class CurriculumController {
   constructor(private readonly curriculumService: CurriculumService) {}
 

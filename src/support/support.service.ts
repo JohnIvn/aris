@@ -1,3 +1,4 @@
+import { permissionsFor } from '../staff/staff-permissions';
 import {
   ForbiddenException,
   Injectable,
@@ -29,11 +30,28 @@ type TicketRow = {
 export class SupportService {
   constructor(private readonly databaseService: DatabaseService) {}
 
+  private async canManage(user: UserSession) {
+    return (await permissionsFor(this.databaseService, user)).includes('manage_support_tickets');
+  }
+
+  async ticketAssignees() {
+    const result = await this.databaseService.getClient().query(
+      `SELECT id, concat_ws(' ', firstname, lastname) AS name FROM user_admins WHERE NOT is_banned
+       UNION ALL
+       SELECT s.id, concat_ws(' ', s.firstname, s.lastname) AS name FROM user_staffs s
+       JOIN staff_roles r ON r.name = s.position
+       WHERE NOT s.is_banned AND r.is_active AND 'manage_support_tickets' = ANY(r.permissions)
+       ORDER BY name`,
+    );
+    return result.rows;
+  }
+
   async listTickets(user: UserSession) {
     const client = this.databaseService.getClient();
     const params: string[] = [];
-    const visibility = user.role === 'admin' ? '' : 'WHERE t.opened_by = $1';
-    if (user.role !== 'admin') params.push(user.id);
+    const manager = await this.canManage(user);
+    const visibility = manager ? '' : 'WHERE t.opened_by = $1';
+    if (!manager) params.push(user.id);
 
     const result = await client.query<TicketRow>(
       `
@@ -92,18 +110,23 @@ export class SupportService {
     ticketId: string,
     dto: UpdateSupportTicketDto,
   ) {
-    if (user.role !== 'admin') {
+    if (!(await this.canManage(user))) {
       throw new ForbiddenException(
-        'Only administrators can update ticket status.',
+        'Ticket management permission required.',
       );
+    }
+
+    if (dto.assignedTo && !(await this.ticketAssignees()).some(person => person.id === dto.assignedTo)) {
+      throw new ForbiddenException('Choose an active ticket manager.');
     }
 
     const result = await this.databaseService.getClient().query<TicketRow>(
       `
         UPDATE support_tickets
         SET status = COALESCE($2::ticket_status, status),
-            assigned_to = COALESCE($3::uuid, assigned_to),
+            assigned_to = CASE WHEN $4 THEN $3::uuid ELSE assigned_to END,
             resolved_at = CASE
+              WHEN $2 IS NULL THEN resolved_at
               WHEN $2 IN ('resolved', 'closed') THEN COALESCE(resolved_at, NOW())
               ELSE NULL
             END
@@ -120,7 +143,7 @@ export class SupportService {
             ) u WHERE u.id = opened_by
           ), 'Unknown user') AS requester
       `,
-      [ticketId, dto.status ?? null, dto.assignedTo ?? null],
+      [ticketId, dto.status ?? null, dto.assignedTo ?? null, dto.assignedTo !== undefined],
     );
     if (!result.rows[0]) throw new NotFoundException('Ticket not found.');
     return this.toTicket(result.rows[0]);
@@ -138,7 +161,8 @@ export class SupportService {
     );
     const target = ticket.rows[0];
     if (!target) throw new NotFoundException('Ticket not found.');
-    if (user.role !== 'admin' && target.opened_by !== user.id) {
+    const manager = await this.canManage(user);
+    if (!manager && target.opened_by !== user.id) {
       throw new ForbiddenException('You can only reply to your own tickets.');
     }
     if (target.status === 'closed') {
@@ -154,7 +178,7 @@ export class SupportService {
       [
         ticketId,
         user.id,
-        user.role === 'admin' ? 'admin' : 'requester',
+        manager ? user.role : 'requester',
         dto.body.trim(),
       ],
     );
@@ -308,6 +332,7 @@ export class SupportService {
       code: ticket.ticket_code,
       title: ticket.subject,
       requester: ticket.requester,
+      assignedTo: ticket.assigned_to,
       status: this.titleCase(
         ticket.status === 'in_progress' ? 'In Progress' : ticket.status,
       ),

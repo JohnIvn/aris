@@ -1,3 +1,4 @@
+import { RequirePermission } from '../staff/staff-permissions';
 import {
   Body,
   Controller,
@@ -22,19 +23,18 @@ import { JwtCookieGuard } from '../lib/guards/jwt.guard';
 import { Roles } from '../lib/decorators/roles.decorator';
 import { PayrollConfig } from './payroll-config.interface';
 
+@UseGuards(JwtCookieGuard)
 @Controller('payroll')
 export class PayrollController {
   constructor(private readonly payrollService: PayrollService) {}
 
-  @Roles('admin')
-  @UseGuards(JwtCookieGuard)
+  @RequirePermission('configure_payroll_rates')
   @Get('config')
   async getPayrollConfig() {
     return this.payrollService.getPayrollConfig();
   }
 
-  @Roles('admin')
-  @UseGuards(JwtCookieGuard)
+  @RequirePermission('configure_payroll_rates')
   @Put('config')
   async updatePayrollConfig(
     @CurrentUser() user: UserSession,
@@ -44,7 +44,6 @@ export class PayrollController {
   }
 
   @Roles('admin', 'staff')
-  @UseGuards(JwtCookieGuard)
   @Get()
   async fetchPayrolls(
     @CurrentUser() user: UserSession,
@@ -55,7 +54,6 @@ export class PayrollController {
   }
 
   @Roles('admin')
-  @UseGuards(JwtCookieGuard)
   async fetchPayrollByUser(
     @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset: number,
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
@@ -65,7 +63,6 @@ export class PayrollController {
   }
 
   @Roles('admin')
-  @UseGuards(JwtCookieGuard)
   async fetchPayrollById(
     @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset: number,
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
@@ -75,7 +72,6 @@ export class PayrollController {
   }
 
   @Roles('admin')
-  @UseGuards(JwtCookieGuard)
   async recordPayroll(
     @CurrentUser() user: UserSession,
     @Body() data: PayrollRecordDto,
@@ -84,7 +80,6 @@ export class PayrollController {
   }
 
   @Roles('admin')
-  @UseGuards(JwtCookieGuard)
   async updatePayroll(
     @CurrentUser() user: UserSession,
     @Body() data: PayrollUpdateDto,
@@ -93,7 +88,6 @@ export class PayrollController {
   }
 
   @Roles('admin')
-  @UseGuards(JwtCookieGuard)
   async deletePayroll(
     @CurrentUser() user: UserSession,
     @Body() data: PayrollDeleteDto,

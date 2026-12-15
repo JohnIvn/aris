@@ -1,3 +1,4 @@
+import { RequirePermission } from '../staff/staff-permissions';
 import {
   Body,
   Controller,
@@ -17,7 +18,6 @@ import {
 } from './dto/enroll-biometric.dto';
 import { AssignBiometricsDto } from './dto/assign-biometrics.dto';
 import { CurrentUser } from '../lib/decorators/cookie-decorator';
-import { Roles } from '../lib/decorators/roles.decorator';
 import { type UserSession } from '../lib/data/interfaces';
 import { BiometricsService } from './biometrics.service';
 
@@ -67,17 +67,17 @@ export class BiometricsController {
   }
 
   // ZKTeco: biometrics ids that exist but are not linked to any professor/staff yet
-  @Roles('admin')
+  @RequirePermission('link_biometric_ids')
   @Get('unassigned')
   getUnassignedBiometrics() {
     return this.biometricsService.getUnassignedBiometrics();
   }
 
   // ZKTeco: link a biometrics_emp_id to a professor/staff
-  @Roles('admin')
+  @RequirePermission('link_biometric_ids')
   @Post('assign')
-  assignBiometricsToUser(@Body() data: AssignBiometricsDto) {
-    return this.biometricsService.assignBiometricsToUser(data);
+  assignBiometricsToUser(@CurrentUser() user: UserSession, @Body() data: AssignBiometricsDto) {
+    return this.biometricsService.assignBiometricsToUser(data, user);
   }
 
   @UseGuards(JwtCookieGuard)

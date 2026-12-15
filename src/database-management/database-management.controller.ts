@@ -1,8 +1,10 @@
+import { StaffPermissionGuard, StaffPermission } from '../staff/staff-permissions';
 import {
   Body,
   Controller,
   Get,
   Header,
+  SetMetadata,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -12,12 +14,10 @@ import {
 import { CurrentUser } from '../lib/decorators/cookie-decorator';
 import type { UserSession } from '../lib/data/interfaces';
 import { JwtCookieGuard } from '../lib/guards/jwt.guard';
-import { Roles } from '../lib/decorators/roles.decorator';
 import { DatabaseManagementService } from './database-management.service';
 
 @Controller('system/database')
-@Roles('admin')
-@UseGuards(JwtCookieGuard)
+@UseGuards(JwtCookieGuard, StaffPermissionGuard)
 export class DatabaseManagementController {
   constructor(private readonly service: DatabaseManagementService) {}
 
@@ -35,6 +35,7 @@ export class DatabaseManagementController {
     return this.service.downloadBackup(user, id);
   }
 
+  @SetMetadata('staffPermission', 'view_database_health' satisfies StaffPermission)
   @Get('metrics')
   metrics() {
     return this.service.metrics();
@@ -45,6 +46,7 @@ export class DatabaseManagementController {
     return this.service.createBackup(user);
   }
 
+  @SetMetadata('staffPermission', 'view_database_health' satisfies StaffPermission)
   @Get('health-checks')
   healthChecks() {
     return this.service.healthChecks();

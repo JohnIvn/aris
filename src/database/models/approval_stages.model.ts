@@ -94,5 +94,15 @@ export async function createApprovalStages(client: Pool) {
           color = COALESCE(approval_stages.color, EXCLUDED.color),
           description = COALESCE(approval_stages.description, EXCLUDED.description),
           is_final = EXCLUDED.is_final;
+    -- Initialize permissions once from the document types each role already reviews.
+    ALTER TABLE staff_roles ADD COLUMN IF NOT EXISTS permissions text[];
+    UPDATE staff_roles r SET permissions = ARRAY(
+      SELECT DISTINCT permission FROM approval_stages s
+      CROSS JOIN (VALUES ('AR','approve_ar'), ('DTR','approve_dtr')) AS grants(doc, permission)
+      WHERE (lower(r.name) = 'head' OR lower(r.name) = lower(coalesce(s.role_name, s.label)))
+        AND s.document_type IN (grants.doc, 'ALL')
+    ) WHERE r.permissions IS NULL;
+    ALTER TABLE staff_roles ALTER COLUMN permissions SET DEFAULT '{}',
+                           ALTER COLUMN permissions SET NOT NULL;
   `);
 }

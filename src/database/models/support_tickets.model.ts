@@ -29,10 +29,19 @@ export async function createSupportTickets(client: Pool) {
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       ticket_id UUID NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
       author_id UUID NOT NULL,
-      author_role TEXT NOT NULL CHECK (author_role IN ('requester', 'admin')),
+      author_role TEXT NOT NULL CONSTRAINT support_message_author_role CHECK (author_role IN ('requester', 'admin', 'staff')),
       body TEXT NOT NULL,
       created_at TIMESTAMP NOT NULL DEFAULT NOW()
     );
+
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'support_ticket_messages'::regclass
+                 AND conname = 'support_ticket_messages_author_role_check') THEN
+        ALTER TABLE support_ticket_messages DROP CONSTRAINT support_ticket_messages_author_role_check,
+          ADD CONSTRAINT support_message_author_role CHECK (author_role IN ('requester', 'admin', 'staff'));
+      END IF;
+    END $$;
 
     CREATE INDEX IF NOT EXISTS idx_support_ticket_messages_ticket
     ON support_ticket_messages (ticket_id, created_at);

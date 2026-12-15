@@ -1,3 +1,5 @@
+import { permissionsFor, staffPermissions } from './staff-permissions';
+import type { UserSession } from '../lib/data/interfaces';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import argon2 from 'argon2';
 import { PoolClient } from 'pg';
@@ -128,10 +130,42 @@ export class StaffService {
     }
   }
 
+  getPermissions(user: UserSession) {
+    return permissionsFor(this.databaseService, user);
+  }
+
+  async saveRole(body: { name?: string; permissions: string[] }, id?: string) {
+    const allowed: readonly string[] = staffPermissions;
+    if (!Array.isArray(body?.permissions) || body.permissions.some(p => !allowed.includes(p))) {
+      throw new BadRequestException('Select valid role permissions.');
+    }
+    const permissions = [...new Set(body.permissions)];
+    const db = this.databaseService.getClient();
+    if (id) {
+      const result = await db.query(
+        'UPDATE staff_roles SET permissions = $2, updated_at = NOW() WHERE id = $1 RETURNING id',
+        [id, permissions],
+      );
+      if (!result.rowCount) return ErrorHandler('Role not found.', 404);
+    } else {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name || ['admin','administrator','prof','professor'].includes(name.toLowerCase())) {
+        throw new BadRequestException('Enter a valid staff role name.');
+      }
+      const result = await db.query(
+        `INSERT INTO staff_roles (name, permissions)
+         SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM staff_roles WHERE lower(name) = lower($1))
+         ON CONFLICT DO NOTHING RETURNING id`, [name, permissions],
+      );
+      if (!result.rowCount) return ErrorHandler('This role already exists.', 409);
+    }
+    return SuccessHandler('Role saved.', 200, {});
+  }
+
   async listRoles() {
     try {
       const result = await this.databaseService.getClient().query(`
-        SELECT id, name, code, description, is_active, created_at, updated_at
+        SELECT id, name, code, description, permissions, is_active, created_at, updated_at
           FROM staff_roles
          WHERE is_active = TRUE
          ORDER BY id ASC

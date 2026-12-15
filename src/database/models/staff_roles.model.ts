@@ -52,4 +52,14 @@ export async function createStaffRoles(client: Pool) {
       [name, code, desc],
     );
   }
+  // Preserve payroll record access for existing positions before delegating rate configuration.
+  await client.query(`
+    ALTER TABLE staff_roles ADD COLUMN IF NOT EXISTS can_view_payroll_records boolean;
+    UPDATE staff_roles SET can_view_payroll_records =
+      lower(name) LIKE '%account%' OR lower(name) LIKE '%payroll%'
+      WHERE can_view_payroll_records IS NULL;
+    ALTER TABLE staff_roles ALTER COLUMN can_view_payroll_records SET DEFAULT false,
+                           ALTER COLUMN can_view_payroll_records SET NOT NULL;
+  `);
+
 }

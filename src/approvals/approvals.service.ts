@@ -196,38 +196,8 @@ export function matchesStaffPosition(
   stageRole: string | null | undefined,
   stageLabel: string | null | undefined,
 ): boolean {
-  if (!userPosition) return false;
-  const pos = userPosition.trim().toLowerCase();
-  const r = (stageRole || '').trim().toLowerCase();
-  const l = (stageLabel || '').trim().toLowerCase();
-
-  // Canonical standard role checks
-  if (pos.includes('check') && (r.includes('check') || l.includes('check')))
-    return true;
-  if (pos.includes('sec') && (r.includes('sec') || l.includes('sec')))
-    return true;
-  if (
-    (pos.includes('hr') || pos.includes('human')) &&
-    (r.includes('hr') ||
-      l.includes('hr') ||
-      r.includes('human') ||
-      l.includes('human'))
-  )
-    return true;
-  if (
-    (pos.includes('account') || pos.includes('payroll')) &&
-    (r.includes('account') ||
-      l.includes('account') ||
-      r.includes('payroll') ||
-      l.includes('payroll'))
-  )
-    return true;
-
-  // General flexible match
-  if (r && (pos.includes(r) || r.includes(pos))) return true;
-  if (l && (pos.includes(l) || l.includes(pos))) return true;
-
-  return false;
+  const assigned = (stageRole || stageLabel)?.trim().toLowerCase();
+  return !!assigned && userPosition?.trim().toLowerCase() === assigned;
 }
 
 export function resolveItemStages(
@@ -344,6 +314,10 @@ export class ApprovalsService {
       }
 
       const docType = dto.document_type || 'AR';
+      const roleName = (dto.role_name || dto.label).trim();
+      if (!(await this.eligibleRole(roleName, docType))) {
+        return ErrorHandler('Select a role with approval permission for this document type.', 400);
+      }
       const orderRes = await this.client.query(
         `SELECT COALESCE(MAX(stage_order), 0) + 1 AS next_order
            FROM approval_stages
@@ -364,7 +338,6 @@ export class ApprovalsService {
         );
       }
 
-      const roleName = (dto.role_name || dto.label).trim();
       const insertRes = await this.client.query(
         `INSERT INTO approval_stages (
            stage_key, label, role_name, stage_order, document_type,
@@ -384,7 +357,6 @@ export class ApprovalsService {
         ],
       );
 
-      await this.ensureStaffRoleExists(roleName);
 
       await this.loggerService.logUserAction({
         user_id: user.id,
@@ -421,6 +393,10 @@ export class ApprovalsService {
       }
       const existing = existingRes.rows[0];
       const docType = dto.document_type || existing.document_type;
+      if ((dto.role_name !== undefined || dto.document_type || dto.is_active === true) &&
+          !(await this.eligibleRole((dto.role_name ?? existing.role_name ?? existing.label).trim(), docType))) {
+        return ErrorHandler('Select a role with approval permission for this document type.', 400);
+      }
 
       if (dto.is_final) {
         await this.client.query(
@@ -457,9 +433,7 @@ export class ApprovalsService {
         ],
       );
 
-      if (dto.role_name?.trim()) {
-        await this.ensureStaffRoleExists(dto.role_name);
-      }
+
 
       await this.loggerService.logUserAction({
         user_id: user.id,
@@ -481,67 +455,14 @@ export class ApprovalsService {
     }
   }
 
-  private async ensureStaffRoleExists(rawRoleName?: string | null) {
-    const roleName = (rawRoleName || '').trim();
-    if (!roleName) return;
-
-    const lower = roleName.toLowerCase();
-    if (
-      lower === 'admin' ||
-      lower === 'administrator' ||
-      lower === 'prof' ||
-      lower === 'professor'
-    ) {
-      return;
-    }
-
-    const existing = await this.client.query<{
-      id: string;
-      is_active: boolean;
-    }>(
-      `SELECT id, is_active
-         FROM staff_roles
-        WHERE LOWER(name) = LOWER($1)
-        LIMIT 1`,
-      [roleName],
+  private async eligibleRole(name: string, documentType: string) {
+    const required = documentType === 'ALL' ? ['approve_ar', 'approve_dtr']
+      : [`approve_${documentType.toLowerCase()}`];
+    const result = await this.client.query(
+      'SELECT 1 FROM staff_roles WHERE name = $1 AND is_active AND permissions @> $2::text[]',
+      [name, required],
     );
-
-    if (existing.rows.length > 0) {
-      if (!existing.rows[0].is_active) {
-        await this.client.query(
-          `UPDATE staff_roles
-              SET is_active = TRUE, updated_at = NOW()
-            WHERE id = $1`,
-          [existing.rows[0].id],
-        );
-      }
-      return;
-    }
-
-    const baseCode =
-      roleName
-        .replace(/[^A-Za-z0-9]/g, '')
-        .toUpperCase()
-        .slice(0, 3) || 'STF';
-
-    let code = baseCode;
-    let suffix = 1;
-    while (true) {
-      const codeCheck = await this.client.query(
-        `SELECT 1 FROM staff_roles WHERE UPPER(code) = $1 LIMIT 1`,
-        [code],
-      );
-      if (codeCheck.rows.length === 0) break;
-      code = `${baseCode}${suffix}`;
-      suffix++;
-    }
-
-    await this.client.query(
-      `INSERT INTO staff_roles (name, code, description, is_active)
-       VALUES ($1, $2, $3, TRUE)
-       ON CONFLICT (name) DO NOTHING`,
-      [roleName, code, `Staff role for ${roleName} approval stage`],
-    );
+    return !!result.rowCount;
   }
 
   async deleteStage(user: UserSession, id: string) {
@@ -603,6 +524,10 @@ export class ApprovalsService {
         return ErrorHandler('Deleted approval stage not found', 404);
       }
 
+      const stage = existingRes.rows[0];
+      if (!(await this.eligibleRole(stage.role_name || stage.label, stage.document_type))) {
+        return ErrorHandler('The assigned role needs approval permission before restoring this stage.', 400);
+      }
       const restoreRes = await this.client.query(
         `UPDATE approval_stages
             SET deleted_at = NULL,
@@ -614,9 +539,7 @@ export class ApprovalsService {
       );
 
       const restored = restoreRes.rows[0];
-      if (restored?.role_name) {
-        await this.ensureStaffRoleExists(restored.role_name);
-      }
+
 
       await this.loggerService.logUserAction({
         user_id: user.id,
@@ -676,6 +599,16 @@ export class ApprovalsService {
         return ErrorHandler('Unauthorized. Admin access required.', 403);
       }
 
+      const canonical = await this.client.query(
+        `SELECT role_name, label, document_type FROM approval_stages
+          WHERE stage_key ~ '^(AR|DTR)-AP-STG-[1-4]$'`,
+      );
+      for (const stage of canonical.rows) {
+        if (!(await this.eligibleRole(stage.role_name || stage.label, stage.document_type))) {
+          return ErrorHandler(`Grant ${stage.role_name || stage.label} permission to approve ${stage.document_type} before resetting the flow.`, 400);
+        }
+      }
+
       // Restore canonical 4-stage pipelines
       await this.client.query(`
         UPDATE approval_stages
@@ -726,12 +659,15 @@ export class ApprovalsService {
       if (user.role !== 'staff' && user.role !== 'admin') {
         return ErrorHandler('Staff access required.', 403);
       }
+      let permissions: string[] = [];
       let staffPosition: string | null = null;
       if (user?.role === 'staff' && user.id) {
         const staffRes = await this.client.query(
-          'SELECT position FROM user_staffs WHERE id = $1 LIMIT 1',
+          `SELECT u.position, r.permissions FROM user_staffs u JOIN staff_roles r
+               ON r.name = u.position AND r.is_active WHERE u.id = $1`,
           [user.id],
         );
+        permissions = staffRes.rows[0]?.permissions ?? [];
         staffPosition = staffRes.rows[0]?.position || null;
       }
 
@@ -1189,12 +1125,11 @@ export class ApprovalsService {
 
       // Filter by user role/position if staff
       let scopedItems = items;
-      if (
-        user?.role === 'staff' &&
-        staffPosition?.trim().toLowerCase() !== 'head'
-      ) {
-        scopedItems = items.filter((it) =>
-          matchesStaffPosition(staffPosition, it.stageRole, it.stage),
+      if (user.role === 'staff') {
+        scopedItems = items.filter(it =>
+          permissions.includes(`approve_${it.type.toLowerCase()}`) &&
+          (staffPosition?.trim().toLowerCase() === 'head' ||
+            matchesStaffPosition(staffPosition, it.stageRole, it.stage)),
         );
       }
 
@@ -1261,15 +1196,17 @@ export class ApprovalsService {
     action: string,
     remark?: string,
   ) {
-    const staffPosition =
+    const staffRole =
       user.role === 'staff'
         ? (
             await client.query(
-              'SELECT position FROM user_staffs WHERE id = $1',
+              `SELECT u.position, r.permissions FROM user_staffs u JOIN staff_roles r
+               ON r.name = u.position AND r.is_active WHERE u.id = $1`,
               [user.id],
             )
-          ).rows[0]?.position
+          ).rows[0]
         : null;
+    const staffPosition = staffRole?.position;
     const isHead = staffPosition?.trim().toLowerCase() === 'head';
     const headApproval = isHead && action === 'Approve';
     // Check if item is DTR Submission
@@ -1282,6 +1219,9 @@ export class ApprovalsService {
     );
 
     if (dtrSubmission.rows.length > 0) {
+      if (user.role === 'staff' && !staffRole?.permissions?.includes('approve_dtr')) {
+        return ErrorHandler('Your role lacks approval permission for this document type.', 403);
+      }
       const dtr = dtrSubmission.rows[0];
       if (dtr.status === 'approved' || (isHead && dtr.status !== 'pending')) {
         return ErrorHandler('This submission has already been decided.', 409);
@@ -1503,6 +1443,9 @@ export class ApprovalsService {
       return ErrorHandler('Report not found', 404);
     }
 
+    if (user.role === 'staff' && !staffRole?.permissions?.includes('approve_ar')) {
+      return ErrorHandler('Your role lacks approval permission for this document type.', 403);
+    }
     const ar = arCheck.rows[0];
     if (
       ar.submission_status === 'approved' ||

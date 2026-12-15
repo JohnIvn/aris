@@ -1,3 +1,4 @@
+import { permissionsFor } from '../staff/staff-permissions';
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import {
@@ -85,18 +86,7 @@ export class PayrollService {
   async fetchPayrolls(offset: number, limit: number, user?: UserSession) {
     try {
       if (user?.role === 'staff') {
-        let pos = user.position;
-        if (!pos && user.id) {
-          const staffRes = await this.db.query(
-            'SELECT position FROM user_staffs WHERE id = $1 LIMIT 1',
-            [user.id],
-          );
-          pos = staffRes.rows[0]?.position;
-        }
-        const lower = (pos || '').trim().toLowerCase();
-        const isAccounting =
-          lower.includes('account') || lower.includes('payroll');
-        if (!isAccounting) {
+        if (!(await permissionsFor(this.databaseService, user)).includes('view_payroll_records')) {
           return ErrorHandler(
             'Forbidden: Only Accounting staff can view payroll records',
             403,

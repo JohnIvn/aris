@@ -544,7 +544,7 @@ export class BiometricsService {
    * Admin: links an existing, unassigned biometrics_emp_id to a professor or staff.
    * A user can only be linked to one biometrics id, and an id can only be linked once.
    */
-  async assignBiometricsToUser(data: AssignBiometricsDto) {
+  async assignBiometricsToUser(data: AssignBiometricsDto, user: UserSession) {
     const empId = String(data.biometrics_emp_id ?? '').trim();
     const client = await this.db.connect();
 
@@ -601,7 +601,7 @@ export class BiometricsService {
       await client.query('COMMIT');
 
       void this.loggerService.logSystemEvent({
-        actor_label: 'Admin',
+        actor_label: user.email,
         kind: 'security',
         event: 'Biometrics ID Assigned',
         detail: `Biometrics ID ${empId} assigned to ${col} ${data.user_id}`,
