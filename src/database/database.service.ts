@@ -1,4 +1,6 @@
+import { createPlanningRecords } from './models/planning_records.model';
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { createAnalyticsRecords } from './models/analytics_records.model';
 import { Pool } from 'pg';
 import * as dotenv from 'dotenv';
 import chalk from 'chalk';
@@ -131,10 +133,12 @@ export class DatabaseService implements OnModuleInit {
       await createAuthenticatorModel(this.pool);
       await createDtrBiometricsModel(this.pool);
       await createDtrSubmissionsModel(this.pool);
+      await createAnalyticsRecords(this.pool);
       await createUserPreferences(this.pool);
       await createUserNotifications(this.pool);
       await createCurriculumModel(this.pool);
       await createProfessorAllocations(this.pool);
+      await createPlanningRecords(this.pool);
       await createDirectMessages(this.pool);
       await createBiometricsTransactions(this.pool);
       await createUserIdBiometricsModel(this.pool);

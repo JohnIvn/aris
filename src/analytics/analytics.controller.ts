@@ -1,4 +1,14 @@
-import { BadRequestException, Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  ParseUUIDPipe,
+  Put,
+  Param,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { JwtCookieGuard } from '../lib/guards/jwt.guard';
 import { StaffPermissionGuard } from '../staff/staff-permissions';
 import { AnalyticsService } from './analytics.service';
@@ -10,9 +20,51 @@ export class AnalyticsController {
 
   @Get(':report')
   report(@Param('report') report: string, @Query('period') period: string) {
-    if (!/^\d{4}-(0[1-9]|1[0-2])-(01|16)$/.test(period) || period.startsWith('0000')) {
+    this.checkPeriod(period);
+    return this.analyticsService.report(report, period);
+  }
+
+  private checkPeriod(period: string) {
+    if (
+      typeof period !== 'string' ||
+      !/^\d{4}-(0[1-9]|1[0-2])-(01|16)$/.test(period) ||
+      period.startsWith('0000')
+    ) {
       throw new BadRequestException('Select a valid reporting cutoff.');
     }
-    return this.analyticsService.report(report, period);
+  }
+
+  @Put(':report/:period/data')
+  importPlanning(
+    @Param('report') report: string,
+    @Param('period') period: string,
+    @Body() body: { rows: unknown },
+  ) {
+    this.checkPeriod(period);
+    return this.analyticsService.importPlanning(report, period, body?.rows);
+  }
+
+  @Get('cutoff/:period/settings')
+  settings(@Param('period') period: string) {
+    this.checkPeriod(period);
+    return this.analyticsService.settings(period);
+  }
+
+  @Put('cutoff/:period/settings')
+  configure(
+    @Param('period') period: string,
+    @Body() body: { deadline: string; faculty_ids: string[] },
+  ) {
+    this.checkPeriod(period);
+    return this.analyticsService.configure(
+      period,
+      body?.deadline,
+      body?.faculty_ids,
+    );
+  }
+
+  @Put('payroll-handoff/:id/receipt')
+  receive(@Param('id', ParseUUIDPipe) id: string) {
+    return this.analyticsService.receive(id);
   }
 }
