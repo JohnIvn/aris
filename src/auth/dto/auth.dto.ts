@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsDateString,
   IsEmail,
@@ -7,6 +8,7 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  Matches,
   MinLength,
 } from 'class-validator';
 import {
@@ -22,6 +24,27 @@ export class SignInDto {
   email!: string;
 
   @IsString()
+  password!: string;
+}
+
+export class ForgotPasswordDto {
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsEmail(
+    {},
+    { message: 'Enter a valid email address, such as name@example.com.' },
+  )
+  email!: string;
+}
+
+export class ResetPasswordDto extends ForgotPasswordDto {
+  @Matches(/^[0-9]{6}$/, { message: 'Enter the six-digit reset code.' })
+  code!: string;
+
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
   password!: string;
 }
 

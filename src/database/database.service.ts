@@ -10,6 +10,7 @@ import { createUserAdmins } from './models/user_admin.model';
 import { createUserLogs } from './models/user_logs.model';
 import { createAdminLogs } from './models/admin_logs.model';
 import { createSessions } from './models/sessions.model';
+import { createPasswordResets } from './models/password_resets.model';
 import createReports from './models/reports.model';
 import { createPayrollLogs } from './models/payroll_logs.model';
 import { createPayrollModel } from './models/payroll.model';
@@ -109,6 +110,7 @@ export class DatabaseService implements OnModuleInit {
       await createUserLogs(this.pool);
       await createAdminLogs(this.pool);
       await createSessions(this.pool);
+      await createPasswordResets(this.pool);
       await createApprovalStages(this.pool);
       await createReports(this.pool);
       await createReportEntries(this.pool);
