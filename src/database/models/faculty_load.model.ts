@@ -29,19 +29,6 @@ export default async function createFacultyLoadSchedulesModel(client: Pool) {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
-    CREATE OR REPLACE FUNCTION update_faculty_load_data_timestamp()
-    RETURNS TRIGGER AS $$
-    BEGIN
-        NEW.updated_at = NOW();
-        RETURN NEW;
-    END;
-    $$ LANGUAGE plpgsql;
-
-    CREATE TRIGGER trg_faculty_load_data_updated_at
-    BEFORE UPDATE ON faculty_load_data
-    FOR EACH ROW
-    EXECUTE FUNCTION update_faculty_load_data_timestamp();
-
     CREATE INDEX idx_faculty_load_data_active
     ON faculty_load_data (is_active);
 
