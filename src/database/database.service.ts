@@ -38,6 +38,7 @@ import createBiometricsTransactions from './models/biometrics_transactions.model
 import createUserIdBiometricsModel from './models/user_id_biometrics.model';
 import createDocumentFormatIdentifierModel from './models/document_format_identifier.model';
 import { createProfessorAllocations } from './models/professor_allocations.model';
+import createFacultyLoadSchedulesModel from './models/faculty_load.model';
 
 dotenv.config();
 
@@ -137,6 +138,7 @@ export class DatabaseService implements OnModuleInit {
       await createBiometricsTransactions(this.pool);
       await createUserIdBiometricsModel(this.pool);
       await createDocumentFormatIdentifierModel(this.pool);
+      await createFacultyLoadSchedulesModel(this.pool);
       await this.pool.query(`
         ALTER TABLE user_admins ADD COLUMN IF NOT EXISTS phone TEXT;
         ALTER TABLE user_professors ADD COLUMN IF NOT EXISTS phone TEXT;
