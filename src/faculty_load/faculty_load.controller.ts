@@ -22,6 +22,11 @@ import { JwtCookieGuard } from '../lib/guards/jwt.guard';
 export class FacultyLoadController {
   constructor(private readonly facultyLoadService: FacultyLoadService) {}
 
+  @Get()
+  fetchProfessorFacultyLoad(@CurrentUser() user: UserSession) {
+    return this.facultyLoadService.getActiveFacultyLoad(user);
+  }
+
   @Post()
   uploadFacultyLoad(
     @CurrentUser() user: UserSession,

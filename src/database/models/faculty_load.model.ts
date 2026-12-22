@@ -29,13 +29,13 @@ export default async function createFacultyLoadSchedulesModel(client: Pool) {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
-    CREATE INDEX idx_faculty_load_data_active
+    CREATE INDEX IF NOT EXISTS idx_faculty_load_data_active
     ON faculty_load_data (is_active);
 
-    CREATE INDEX idx_faculty_load_data_subject
+    CREATE INDEX IF NOT EXISTS idx_faculty_load_data_subject
     ON faculty_load_data (subject_code);
 
-    CREATE INDEX idx_faculty_load_data_section
+    CREATE INDEX IF NOT EXISTS idx_faculty_load_data_section
     ON faculty_load_data (year_section);
 `);
 }
