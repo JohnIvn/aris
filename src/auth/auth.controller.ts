@@ -9,7 +9,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { SignInDto, SignUpDto } from './dto/auth.dto';
+import {
+  ForgotPasswordDto,
+  ResetPasswordDto,
+  SignInDto,
+  SignUpDto,
+} from './dto/auth.dto';
+import { PasswordResetService } from './password-reset.service';
 import { type FastifyReply } from 'fastify';
 import { CurrentUser } from '../lib/decorators/cookie-decorator';
 import { type UserSession } from '../lib/data/interfaces';
@@ -22,7 +28,20 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly oAuthService: OAuthService,
+    private readonly passwordReset: PasswordResetService,
   ) {}
+
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.ACCEPTED)
+  forgotPassword(@Body() data: ForgotPasswordDto) {
+    return this.passwordReset.request(data.email);
+  }
+
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  resetPassword(@Body() data: ResetPasswordDto) {
+    return this.passwordReset.reset(data);
+  }
 
   @Get('verify')
   @UseGuards(JwtCookieGuard)

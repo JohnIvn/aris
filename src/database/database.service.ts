@@ -1,4 +1,6 @@
+import { createPlanningRecords } from './models/planning_records.model';
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { createAnalyticsRecords } from './models/analytics_records.model';
 import { Pool } from 'pg';
 import * as dotenv from 'dotenv';
 import chalk from 'chalk';
@@ -10,6 +12,7 @@ import { createUserAdmins } from './models/user_admin.model';
 import { createUserLogs } from './models/user_logs.model';
 import { createAdminLogs } from './models/admin_logs.model';
 import { createSessions } from './models/sessions.model';
+import { createPasswordResets } from './models/password_resets.model';
 import createReports from './models/reports.model';
 import { createPayrollLogs } from './models/payroll_logs.model';
 import { createPayrollModel } from './models/payroll.model';
@@ -110,6 +113,7 @@ export class DatabaseService implements OnModuleInit {
       await createUserLogs(this.pool);
       await createAdminLogs(this.pool);
       await createSessions(this.pool);
+      await createPasswordResets(this.pool);
       await createApprovalStages(this.pool);
       await createReports(this.pool);
       await createReportEntries(this.pool);
@@ -130,10 +134,12 @@ export class DatabaseService implements OnModuleInit {
       await createAuthenticatorModel(this.pool);
       await createDtrBiometricsModel(this.pool);
       await createDtrSubmissionsModel(this.pool);
+      await createAnalyticsRecords(this.pool);
       await createUserPreferences(this.pool);
       await createUserNotifications(this.pool);
       await createCurriculumModel(this.pool);
       await createProfessorAllocations(this.pool);
+      await createPlanningRecords(this.pool);
       await createDirectMessages(this.pool);
       await createBiometricsTransactions(this.pool);
       await createUserIdBiometricsModel(this.pool);

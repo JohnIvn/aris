@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { BrevoModule } from './brevo/brevo.module';
 import { AuthModule } from './auth/auth.module';
 import { DocumentsModule } from './documents/documents.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -29,6 +30,7 @@ import { ProfessorAllocationModule } from './professor-allocation/professor-allo
 
 @Module({
   imports: [
+    BrevoModule,
     AuthModule,
     DocumentsModule,
     RealtimeModule,
