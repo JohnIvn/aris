@@ -27,6 +27,7 @@ import { BiometricsModule } from './biometrics/biometrics.module';
 import { OTAModule } from './ota/ota.module';
 import { AdminModule } from './admin/admin.module';
 import { ProfessorAllocationModule } from './professor-allocation/professor-allocation.module';
+import { FacultyLoadModule } from './faculty_load/faculty_load.module';
 
 @Module({
   imports: [
@@ -56,6 +57,7 @@ import { ProfessorAllocationModule } from './professor-allocation/professor-allo
     OTAModule,
     AdminModule,
     ProfessorAllocationModule,
+    FacultyLoadModule,
   ],
   controllers: [AppController],
   providers: [AppService],
