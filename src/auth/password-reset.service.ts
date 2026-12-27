@@ -11,7 +11,15 @@ import { passwordResetEmail } from './password-reset.email';
 
 function codeHash(user: UserData, code: string) {
   return createHmac('sha256', process.env.JWT_SECRET!)
-    .update(JSON.stringify(['password-reset', user.id, user.email, user.password_hash, code]))
+    .update(
+      JSON.stringify([
+        'password-reset',
+        user.id,
+        user.email,
+        user.password_hash,
+        code,
+      ]),
+    )
     .digest('hex');
 }
 

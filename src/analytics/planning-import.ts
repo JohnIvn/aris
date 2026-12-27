@@ -1,4 +1,4 @@
-﻿import { BadRequestException } from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { detectAcademicTerm } from '../professor-allocation/allocation-rules';
 
@@ -17,7 +17,15 @@ const fields: Record<string, string[]> = {
   'section-demand': ['Allocation ID', 'Enrollment', 'Seats', 'Waitlist'],
 };
 function value(row: CellRow, key: string) {
-  return String(row[key] ?? '').trim();
+  const cell = row[key];
+  if (
+    typeof cell === 'string' ||
+    typeof cell === 'number' ||
+    typeof cell === 'boolean'
+  ) {
+    return String(cell).trim();
+  }
+  return '';
 }
 function amount(
   row: CellRow,

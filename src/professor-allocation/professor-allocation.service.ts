@@ -677,8 +677,9 @@ export class ProfessorAllocationService implements OnModuleInit {
     const term = detectAcademicTerm(new Date());
     const resolvedYear = academicYear?.trim() || term.academic_year;
     const resolvedSemester = semester?.trim() || term.semester;
-    const items: Awaited<ReturnType<ProfessorAllocationService['list']>>['items'] =
-      [];
+    const items: Awaited<
+      ReturnType<ProfessorAllocationService['list']>
+    >['items'] = [];
     for (let page = 1; ; page++) {
       const result = await this.list({
         professor_id: professorId,
@@ -776,7 +777,11 @@ export class ProfessorAllocationService implements OnModuleInit {
             units,
           ],
         );
-        const created = { id: canonicalCode, code: canonicalCode, is_active: true };
+        const created = {
+          id: canonicalCode,
+          code: canonicalCode,
+          is_active: true,
+        };
         courseByExact.set(canonicalCode.toLowerCase(), created);
         courseByNorm.set(normalizeCode(canonicalCode), created);
         courseCode = canonicalCode;

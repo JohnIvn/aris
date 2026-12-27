@@ -76,7 +76,10 @@ export class BiometricsController {
   // ZKTeco: link a biometrics_emp_id to a professor/staff
   @RequirePermission('link_biometric_ids')
   @Post('assign')
-  assignBiometricsToUser(@CurrentUser() user: UserSession, @Body() data: AssignBiometricsDto) {
+  assignBiometricsToUser(
+    @CurrentUser() user: UserSession,
+    @Body() data: AssignBiometricsDto,
+  ) {
     return this.biometricsService.assignBiometricsToUser(data, user);
   }
 

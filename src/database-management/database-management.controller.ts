@@ -1,4 +1,7 @@
-import { StaffPermissionGuard, StaffPermission } from '../staff/staff-permissions';
+import {
+  StaffPermissionGuard,
+  StaffPermission,
+} from '../staff/staff-permissions';
 import {
   Body,
   Controller,
@@ -35,7 +38,10 @@ export class DatabaseManagementController {
     return this.service.downloadBackup(user, id);
   }
 
-  @SetMetadata('staffPermission', 'view_database_health' satisfies StaffPermission)
+  @SetMetadata(
+    'staffPermission',
+    'view_database_health' satisfies StaffPermission,
+  )
   @Get('metrics')
   metrics() {
     return this.service.metrics();
@@ -46,7 +52,10 @@ export class DatabaseManagementController {
     return this.service.createBackup(user);
   }
 
-  @SetMetadata('staffPermission', 'view_database_health' satisfies StaffPermission)
+  @SetMetadata(
+    'staffPermission',
+    'view_database_health' satisfies StaffPermission,
+  )
   @Get('health-checks')
   healthChecks() {
     return this.service.healthChecks();

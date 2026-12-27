@@ -1,4 +1,7 @@
-import { RequirePermission, StaffPermissionGuard } from '../staff/staff-permissions';
+import {
+  RequirePermission,
+  StaffPermissionGuard,
+} from '../staff/staff-permissions';
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { AdminService } from './admin.service';
 import { Roles } from '../lib/decorators/roles.decorator';
@@ -11,7 +14,9 @@ export class AdminController {
 
   @RequirePermission('link_biometric_ids')
   @Get('biometrics-candidates')
-  biometricCandidates() { return this.adminService.fetchUsers('biometrics'); }
+  biometricCandidates() {
+    return this.adminService.fetchUsers('biometrics');
+  }
 
   @Roles('admin')
   @UseGuards(StaffPermissionGuard)

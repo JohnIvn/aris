@@ -6,7 +6,10 @@ import { passwordResetEmail } from './password-reset.email';
 describe('password reset requests', () => {
   const query = jest.fn();
   beforeAll(() => {
-    jest.replaceProperty(process, 'env', { ...process.env, JWT_SECRET: 'test-secret' });
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      JWT_SECRET: 'test-secret',
+    });
   });
   afterAll(() => jest.restoreAllMocks());
   const sendEmail = jest.fn().mockResolvedValue('message-id');

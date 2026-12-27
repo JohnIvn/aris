@@ -61,5 +61,4 @@ export async function createStaffRoles(client: Pool) {
     ALTER TABLE staff_roles ALTER COLUMN can_view_payroll_records SET DEFAULT false,
                            ALTER COLUMN can_view_payroll_records SET NOT NULL;
   `);
-
 }

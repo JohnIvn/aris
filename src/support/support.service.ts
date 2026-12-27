@@ -31,7 +31,9 @@ export class SupportService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   private async canManage(user: UserSession) {
-    return (await permissionsFor(this.databaseService, user)).includes('manage_support_tickets');
+    return (await permissionsFor(this.databaseService, user)).includes(
+      'manage_support_tickets',
+    );
   }
 
   async ticketAssignees() {
@@ -111,12 +113,15 @@ export class SupportService {
     dto: UpdateSupportTicketDto,
   ) {
     if (!(await this.canManage(user))) {
-      throw new ForbiddenException(
-        'Ticket management permission required.',
-      );
+      throw new ForbiddenException('Ticket management permission required.');
     }
 
-    if (dto.assignedTo && !(await this.ticketAssignees()).some(person => person.id === dto.assignedTo)) {
+    if (
+      dto.assignedTo &&
+      !(await this.ticketAssignees()).some(
+        (person) => person.id === dto.assignedTo,
+      )
+    ) {
       throw new ForbiddenException('Choose an active ticket manager.');
     }
 
@@ -143,7 +148,12 @@ export class SupportService {
             ) u WHERE u.id = opened_by
           ), 'Unknown user') AS requester
       `,
-      [ticketId, dto.status ?? null, dto.assignedTo ?? null, dto.assignedTo !== undefined],
+      [
+        ticketId,
+        dto.status ?? null,
+        dto.assignedTo ?? null,
+        dto.assignedTo !== undefined,
+      ],
     );
     if (!result.rows[0]) throw new NotFoundException('Ticket not found.');
     return this.toTicket(result.rows[0]);
@@ -175,12 +185,7 @@ export class SupportService {
         VALUES ($1, $2, $3, $4)
         RETURNING id, author_role, body, created_at
       `,
-      [
-        ticketId,
-        user.id,
-        manager ? user.role : 'requester',
-        dto.body.trim(),
-      ],
+      [ticketId, user.id, manager ? user.role : 'requester', dto.body.trim()],
     );
     return {
       id: message.rows[0].id,

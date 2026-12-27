@@ -153,11 +153,7 @@ export class MyAllocationScheduleController {
     @Query('semester') semester?: string,
   ) {
     const professorId = this.assertProfessor(request);
-    return this.service.getMyAllocations(
-      professorId,
-      academic_year,
-      semester,
-    );
+    return this.service.getMyAllocations(professorId, academic_year, semester);
   }
 
   @Get('options')

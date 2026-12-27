@@ -27,7 +27,9 @@ export class SupportController {
 
   @Get('ticket-assignees')
   @RequirePermission('manage_support_tickets')
-  assignees() { return this.supportService.ticketAssignees(); }
+  assignees() {
+    return this.supportService.ticketAssignees();
+  }
 
   @Get('tickets')
   listTickets(@CurrentUser() user: UserSession) {

@@ -47,7 +47,9 @@ export class BrevoService {
     ) {
       throw new Error('Brevo response is missing the message ID');
     }
-    this.logger.log(`Brevo accepted email for delivery (message ID ${result.messageId})`);
+    this.logger.log(
+      `Brevo accepted email for delivery (message ID ${result.messageId})`,
+    );
     return result.messageId;
   }
 }

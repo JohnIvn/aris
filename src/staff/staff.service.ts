@@ -136,7 +136,10 @@ export class StaffService {
 
   async saveRole(body: { name?: string; permissions: string[] }, id?: string) {
     const allowed: readonly string[] = staffPermissions;
-    if (!Array.isArray(body?.permissions) || body.permissions.some(p => !allowed.includes(p))) {
+    if (
+      !Array.isArray(body?.permissions) ||
+      body.permissions.some((p) => !allowed.includes(p))
+    ) {
       throw new BadRequestException('Select valid role permissions.');
     }
     const permissions = [...new Set(body.permissions)];
@@ -149,15 +152,22 @@ export class StaffService {
       if (!result.rowCount) return ErrorHandler('Role not found.', 404);
     } else {
       const name = typeof body.name === 'string' ? body.name.trim() : '';
-      if (!name || ['admin','administrator','prof','professor'].includes(name.toLowerCase())) {
+      if (
+        !name ||
+        ['admin', 'administrator', 'prof', 'professor'].includes(
+          name.toLowerCase(),
+        )
+      ) {
         throw new BadRequestException('Enter a valid staff role name.');
       }
       const result = await db.query(
         `INSERT INTO staff_roles (name, permissions)
          SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM staff_roles WHERE lower(name) = lower($1))
-         ON CONFLICT DO NOTHING RETURNING id`, [name, permissions],
+         ON CONFLICT DO NOTHING RETURNING id`,
+        [name, permissions],
       );
-      if (!result.rowCount) return ErrorHandler('This role already exists.', 409);
+      if (!result.rowCount)
+        return ErrorHandler('This role already exists.', 409);
     }
     return SuccessHandler('Role saved.', 200, {});
   }

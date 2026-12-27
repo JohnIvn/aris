@@ -86,7 +86,11 @@ export class PayrollService {
   async fetchPayrolls(offset: number, limit: number, user?: UserSession) {
     try {
       if (user?.role === 'staff') {
-        if (!(await permissionsFor(this.databaseService, user)).includes('view_payroll_records')) {
+        if (
+          !(await permissionsFor(this.databaseService, user)).includes(
+            'view_payroll_records',
+          )
+        ) {
           return ErrorHandler(
             'Forbidden: Only Accounting staff can view payroll records',
             403,

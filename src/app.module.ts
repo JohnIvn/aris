@@ -28,7 +28,6 @@ import { OTAModule } from './ota/ota.module';
 import { AdminModule } from './admin/admin.module';
 import { ProfessorAllocationModule } from './professor-allocation/professor-allocation.module';
 
-
 @Module({
   imports: [
     BrevoModule,
@@ -57,7 +56,6 @@ import { ProfessorAllocationModule } from './professor-allocation/professor-allo
     OTAModule,
     AdminModule,
     ProfessorAllocationModule,
-
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -819,9 +819,11 @@ export class ProfessorSubmissionsService {
       );
       const submission = result.rows[0];
       if (!submission) {
-        throw new ConflictException(isRevision
-          ? 'This DTR is no longer available for correction. Refresh History.'
-          : 'A DTR for this half-month was already submitted.');
+        throw new ConflictException(
+          isRevision
+            ? 'This DTR is no longer available for correction. Refresh History.'
+            : 'A DTR for this half-month was already submitted.',
+        );
       }
 
       await client.query(
