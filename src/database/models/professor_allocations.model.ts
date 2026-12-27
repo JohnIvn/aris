@@ -18,7 +18,7 @@ export async function createProfessorAllocations(client: Pool) {
       start_time TIME NOT NULL,
       end_time TIME NOT NULL CHECK (end_time > start_time),
       room TEXT,
-      created_by UUID NOT NULL REFERENCES user_admins(id) ON DELETE RESTRICT,
+      created_by UUID REFERENCES user_admins(id) ON DELETE RESTRICT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       import_batch_id UUID,

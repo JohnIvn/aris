@@ -238,17 +238,24 @@ export function assessSchedules(
   schedules: ScheduleInput[],
 ): ScheduleAssessment {
   const errors: string[] = [];
-  const hours = hoursForUnits(units);
-  if (!hours.length) {
+  const splitHours = hoursForUnits(units);
+  if (!splitHours.length) {
     errors.push(
       'Course units must be from 1 to 6 for the two-day schedule rule.',
     );
   }
-  const expectedDays = hours.length;
-  if (schedules.length !== expectedDays) {
-    errors.push(
-      `Select exactly ${expectedDays} day${expectedDays === 1 ? '' : 's'} for this ${units}-unit course.`,
-    );
+  const maxDays = maxDaysForUnits(units);
+  let hours = splitHours;
+  if (splitHours.length) {
+    if (units <= MAX_SESSION_HOURS) {
+      if (schedules.length !== 1) {
+        errors.push(`Select exactly 1 day for this ${units}-unit course.`);
+      }
+    } else if (schedules.length === 1) {
+      hours = [units];
+    } else if (schedules.length !== maxDays) {
+      errors.push(`Select 1 or 2 days for this ${units}-unit course.`);
+    }
   }
 
   const normalizedDays = schedules.map((schedule) =>

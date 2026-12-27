@@ -37,7 +37,7 @@ describe('allocation schedule rules', () => {
     expect(hoursForUnits(units)).toEqual(expected);
   });
 
-  it('requires one day through three units and two days above three units', () => {
+  it('requires one day through three units and allows 1 or 2 days above three units', () => {
     expect(
       assessSchedules(3, [
         { day_of_week: 'Monday', start_time: '09:00' },
@@ -45,10 +45,27 @@ describe('allocation schedule rules', () => {
       ]).errors,
     ).toContain('Select exactly 1 day for this 3-unit course.');
 
+    const straightFive = assessSchedules(5, [
+      { day_of_week: 'Saturday', start_time: '08:00' },
+    ]);
+    expect(straightFive.errors).toEqual([]);
+    expect(straightFive.schedules).toEqual([
+      {
+        day_of_week: 'Saturday',
+        start_time: '08:00',
+        end_time: '13:00',
+        hours: 5,
+        sequence_number: 1,
+      },
+    ]);
+
     expect(
-      assessSchedules(4, [{ day_of_week: 'Monday', start_time: '09:00' }])
-        .errors,
-    ).toContain('Select exactly 2 days for this 4-unit course.');
+      assessSchedules(4, [
+        { day_of_week: 'Monday', start_time: '09:00' },
+        { day_of_week: 'Tuesday', start_time: '09:00' },
+        { day_of_week: 'Wednesday', start_time: '09:00' },
+      ]).errors,
+    ).toContain('Select 1 or 2 days for this 4-unit course.');
   });
 
   it('rejects sessions that would end after 9:00 PM', () => {

@@ -139,14 +139,73 @@ export class ProfessorAllocationController {
 export class MyAllocationScheduleController {
   constructor(private readonly service: ProfessorAllocationService) {}
 
+  private assertProfessor(request: AllocationRequest) {
+    if (!request.user.id || request.user.role !== 'professor') {
+      throw new ForbiddenException('A professor account is required.');
+    }
+    return request.user.id;
+  }
+
+  @Get()
+  listMine(
+    @Req() request: AllocationRequest,
+    @Query('academic_year') academic_year?: string,
+    @Query('semester') semester?: string,
+  ) {
+    const professorId = this.assertProfessor(request);
+    return this.service.getMyAllocations(
+      professorId,
+      academic_year,
+      semester,
+    );
+  }
+
+  @Get('options')
+  async myOptions(@Req() request: AllocationRequest) {
+    this.assertProfessor(request);
+    const options = await this.service.getOptions();
+    return {
+      programs: options.programs,
+      courses: options.courses,
+      rooms: options.rooms,
+      allocation_config: options.allocation_config,
+      current_term: detectAcademicTerm(new Date()),
+    };
+  }
+
+  @Post('import')
+  async importMine(
+    @Body() body: ImportBody,
+    @Req() request: AllocationRequest,
+  ) {
+    const professorId = this.assertProfessor(request);
+    if (!Array.isArray(body?.rows) || !body.rows.length) {
+      throw new BadRequestException('Allocation rows are required.');
+    }
+    const currentTerm = detectAcademicTerm(new Date());
+    const rows = await this.service.ensureCoursesForProfessorImport(
+      body.rows.map((row) => ({
+        ...row,
+        professor: professorId,
+        academic_year: row.academic_year?.trim() || currentTerm.academic_year,
+        semester: row.semester?.trim() || currentTerm.semester,
+      })),
+    );
+    return this.service.import(rows, null, body.import_only_valid === true);
+  }
+
+  @Delete(':id')
+  removeMine(@Param('id') id: string, @Req() request: AllocationRequest) {
+    const professorId = this.assertProfessor(request);
+    return this.service.removeForProfessor(id, professorId);
+  }
+
   @Get('schedule')
   async schedule(
     @Req() request: AllocationRequest,
     @Query('date') date: string,
   ) {
-    if (!request.user.id || request.user.role !== 'professor') {
-      throw new ForbiddenException('A professor account is required.');
-    }
+    const professorId = this.assertProfessor(request);
     const start = new Date(date + 'T00:00:00Z');
     if (
       !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -157,7 +216,7 @@ export class MyAllocationScheduleController {
     }
     const filters = {
       ...detectAcademicTerm(start),
-      professor_id: request.user.id,
+      professor_id: professorId,
       page_size: '100',
     };
     const slots: {

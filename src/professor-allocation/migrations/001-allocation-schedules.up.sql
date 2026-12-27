@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS allocation_schedules (
   end_time TIME NOT NULL CHECK (
     end_time > start_time AND end_time <= TIME '21:00'
   ),
-  hours SMALLINT NOT NULL CHECK (hours BETWEEN 1 AND 3),
+  hours SMALLINT NOT NULL CHECK (hours BETWEEN 1 AND 6),
   schedule_order SMALLINT NOT NULL CHECK (schedule_order BETWEEN 1 AND 2),
   PRIMARY KEY (allocation_id, day_of_week),
   UNIQUE (allocation_id, schedule_order)

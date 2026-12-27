@@ -11,6 +11,7 @@ import {
   ALLOCATION_CONFIG,
   assessClassTypeRoom,
   assessSchedules,
+  detectAcademicTerm,
   findFileRoomConflicts,
   formatManilaTime,
   normalizeClassType,
@@ -27,6 +28,8 @@ type AllocationInput = {
   professor: string;
   program: string;
   course: string;
+  course_title?: string;
+  course_units?: number;
   year_level: string | number;
   section: string;
   academic_year: string;
@@ -124,6 +127,7 @@ function formatRoomTimeRange(start: string, end: string): string {
 function uniqueKey(value: AllocationIdentity): string {
   return [
     value.program_id,
+    value.course_id,
     value.year_level,
     value.section,
     value.academic_year,
@@ -158,6 +162,13 @@ export class ProfessorAllocationService implements OnModuleInit {
         ALTER TABLE professor_allocations
           ALTER COLUMN class_type SET DEFAULT 'F2F',
           ALTER COLUMN class_type SET NOT NULL;
+        ALTER TABLE professor_allocations
+          ALTER COLUMN created_by DROP NOT NULL;
+        ALTER TABLE allocation_schedules
+          DROP CONSTRAINT IF EXISTS allocation_schedules_hours_check;
+        ALTER TABLE allocation_schedules
+          ADD CONSTRAINT allocation_schedules_hours_check
+          CHECK (hours BETWEEN 1 AND 6);
         UPDATE professor_allocations
            SET room = UPPER(REGEXP_REPLACE(TRIM(room), '\\s+', ' ', 'g'))
          WHERE room IS NOT NULL;
@@ -575,7 +586,7 @@ export class ProfessorAllocationService implements OnModuleInit {
     }
   }
 
-  async create(input: AllocationInput, adminId: string) {
+  async create(input: AllocationInput, adminId: string | null) {
     return this.persist([input], adminId, 'all-or-nothing', false);
   }
 
@@ -649,17 +660,141 @@ export class ProfessorAllocationService implements OnModuleInit {
     return { id };
   }
 
+  async removeForProfessor(id: string, professorId: string) {
+    const result = await this.pool.query(
+      'DELETE FROM professor_allocations WHERE id = $1 AND professor_id = $2 RETURNING id',
+      [id, professorId],
+    );
+    if (!result.rowCount) throw new NotFoundException('Allocation not found.');
+    return { id };
+  }
+
+  async getMyAllocations(
+    professorId: string,
+    academicYear?: string,
+    semester?: string,
+  ) {
+    const term = detectAcademicTerm(new Date());
+    const resolvedYear = academicYear?.trim() || term.academic_year;
+    const resolvedSemester = semester?.trim() || term.semester;
+    const items: Awaited<ReturnType<ProfessorAllocationService['list']>>['items'] =
+      [];
+    for (let page = 1; ; page++) {
+      const result = await this.list({
+        professor_id: professorId,
+        academic_year: resolvedYear,
+        semester: resolvedSemester,
+        page: String(page),
+        page_size: '100',
+      });
+      items.push(...result.items);
+      if (page >= result.pages || !result.items.length) {
+        return {
+          academic_year: resolvedYear,
+          semester: resolvedSemester,
+          items,
+        };
+      }
+    }
+  }
+
   async import(
     inputs: AllocationInput[],
-    adminId: string,
+    adminId: string | null,
     importOnlyValid: boolean,
   ) {
     return this.persist(inputs, adminId, 'import', importOnlyValid);
   }
 
+  async ensureCoursesForProfessorImport(
+    inputs: AllocationInput[],
+  ): Promise<AllocationInput[]> {
+    const normalizeCode = (value: string) =>
+      value.replace(/[\s-]+/g, '').toLowerCase();
+
+    const [programsRes, coursesRes] = await Promise.all([
+      this.pool.query<{
+        id: string;
+        code: string;
+        department_id: string | null;
+        department_name: string | null;
+      }>(
+        `SELECT id, code, department_id, department_name
+           FROM programs
+          WHERE is_active = TRUE`,
+      ),
+      this.pool.query<{ id: string; code: string; is_active: boolean }>(
+        `SELECT id, code, is_active FROM curriculum_courses`,
+      ),
+    ]);
+
+    const programByExact = new Map<string, (typeof programsRes.rows)[number]>();
+    const programByNorm = new Map<string, (typeof programsRes.rows)[number]>();
+    for (const p of programsRes.rows) {
+      programByExact.set(p.code.toLowerCase(), p);
+      programByNorm.set(normalizeCode(p.code), p);
+    }
+
+    const courseByExact = new Map<string, (typeof coursesRes.rows)[number]>();
+    const courseByNorm = new Map<string, (typeof coursesRes.rows)[number]>();
+    for (const c of coursesRes.rows) {
+      courseByExact.set(c.code.toLowerCase(), c);
+      courseByNorm.set(normalizeCode(c.code), c);
+    }
+
+    const resolved: AllocationInput[] = [];
+    for (const input of inputs) {
+      const rawProgram = text(input.program);
+      const program =
+        programByExact.get(rawProgram.toLowerCase()) ??
+        programByNorm.get(normalizeCode(rawProgram));
+
+      const rawCourse = text(input.course);
+      const existingCourse =
+        courseByExact.get(rawCourse.toLowerCase()) ??
+        courseByNorm.get(normalizeCode(rawCourse));
+
+      let courseCode = existingCourse ? existingCourse.code : rawCourse;
+
+      if (!existingCourse && rawCourse && text(input.course_title)) {
+        const canonicalCode = rawCourse.toUpperCase();
+        const units =
+          Number.isInteger(Number(input.course_units)) &&
+          Number(input.course_units) > 0
+            ? Number(input.course_units)
+            : 3;
+        await this.pool.query(
+          `INSERT INTO curriculum_courses (
+             code, title, department_id, department_name, units, is_active
+           ) VALUES ($1, $2, $3, $4, $5, TRUE)
+           ON CONFLICT (code) DO NOTHING`,
+          [
+            canonicalCode,
+            text(input.course_title),
+            program?.department_id ?? null,
+            program?.department_name ?? null,
+            units,
+          ],
+        );
+        const created = { id: canonicalCode, code: canonicalCode, is_active: true };
+        courseByExact.set(canonicalCode.toLowerCase(), created);
+        courseByNorm.set(normalizeCode(canonicalCode), created);
+        courseCode = canonicalCode;
+      }
+
+      resolved.push({
+        ...input,
+        program: program ? program.code : rawProgram,
+        course: courseCode,
+      });
+    }
+
+    return resolved;
+  }
+
   private async persist(
     inputs: AllocationInput[],
-    adminId: string,
+    adminId: string | null,
     operation: 'all-or-nothing' | 'import',
     importOnlyValid: boolean,
   ) {
@@ -1148,6 +1283,7 @@ export class ProfessorAllocationService implements OnModuleInit {
            FROM candidates
            JOIN professor_allocations pa
              ON pa.program_id = candidates.program_id
+            AND pa.course_id = candidates.course_id
             AND pa.year_level = candidates.year_level
             AND pa.section = candidates.section
             AND pa.academic_year = candidates.academic_year
@@ -1161,7 +1297,7 @@ export class ProfessorAllocationService implements OnModuleInit {
         const result = results[Number(conflict.index) - 1];
         result.errors.course = [
           ...(result.errors.course ?? []),
-          `Section ${conflict.year_level}-${conflict.section} already has course ${conflict.course_code} assigned in this term; only one course is allowed per program/year/section.`,
+          `Section ${conflict.year_level}-${conflict.section} already has course ${conflict.course_code} assigned in this term.`,
         ];
         result.normalized = undefined;
       }

@@ -239,7 +239,7 @@ describe('ProfessorAllocationService room conflicts', () => {
   });
 
   describe('ProfessorAllocationService section course uniqueness', () => {
-    it('rejects a different course for an already allocated program/year/section in the same term', async () => {
+    it('rejects a duplicate course for an already allocated program/year/section in the same term', async () => {
       const { service, queries } = createService(
         [],
         [
@@ -254,11 +254,11 @@ describe('ProfessorAllocationService room conflicts', () => {
         ],
       );
 
-      const result = await service.validate([validInput({ course: 'IT302' })]);
+      const result = await service.validate([validInput({ course: 'IT301' })]);
 
       expect(result.invalidCount).toBe(1);
       expect(result.rows[0].errors.course).toContain(
-        'Section 3-A already has course IT301 assigned in this term; only one course is allowed per program/year/section.',
+        'Section 3-A already has course IT301 assigned in this term.',
       );
       const sectionQuery = queries.find(
         ({ sql }) =>
@@ -266,7 +266,7 @@ describe('ProfessorAllocationService room conflicts', () => {
           sql.includes('JOIN professor_allocations pa') &&
           sql.includes('JOIN user_professors up'),
       );
-      expect(sectionQuery?.sql).not.toContain(
+      expect(sectionQuery?.sql).toContain(
         'pa.course_id = candidates.course_id',
       );
       expect(sectionQuery?.sql).toContain(
@@ -275,7 +275,7 @@ describe('ProfessorAllocationService room conflicts', () => {
       expect(sectionQuery?.sql).toContain('pa.semester = candidates.semester');
     });
 
-    it('rejects different courses for the same program/year/section within one submitted batch', async () => {
+    it('allows different courses for the same program/year/section within one submitted batch', async () => {
       const { service } = createService();
       const result = await service.validate([
         validInput({
@@ -291,13 +291,7 @@ describe('ProfessorAllocationService room conflicts', () => {
         }),
       ]);
 
-      expect(result.invalidCount).toBe(2);
-      expect(result.rows[0].errors.course).toContain(
-        'Only one course may be allocated to this program/year/section in an academic term.',
-      );
-      expect(result.rows[1].errors.course).toContain(
-        'Only one course may be allocated to this program/year/section in an academic term.',
-      );
+      expect(result.invalidCount).toBe(0);
     });
   });
 });
