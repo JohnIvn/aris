@@ -40,6 +40,7 @@ import createAuthenticatorModel from './models/authenticators.model';
 import createBiometricsTransactions from './models/biometrics_transactions.model';
 import createUserIdBiometricsModel from './models/user_id_biometrics.model';
 import createDocumentFormatIdentifierModel from './models/document_format_identifier.model';
+import { createAttendanceMonitoringModel } from './models/attendance_monitoring.model';
 import { createProfessorAllocations } from './models/professor_allocations.model';
 import { requestEgressContext } from '../system-monitoring/request-egress-context';
 
@@ -138,6 +139,7 @@ export class DatabaseService implements OnModuleInit {
       await createAnalyticsRecords(this.pool);
       await createUserPreferences(this.pool);
       await createUserNotifications(this.pool);
+      await createAttendanceMonitoringModel(this.pool);
       await createCurriculumModel(this.pool);
       await createProfessorAllocations(this.pool);
       await createPlanningRecords(this.pool);

@@ -12,6 +12,7 @@ export async function createUserNotifications(client: Pool) {
       description TEXT NOT NULL,
       type notification_type NOT NULL,
       report_id UUID DEFAULT NULL,
+      is_read BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMP DEFAULT NOW(),
       updated_at TIMESTAMP DEFAULT NOW(),
       CONSTRAINT user_notifications_one_recipient
@@ -22,5 +23,10 @@ export async function createUserNotifications(client: Pool) {
       ON user_notifications (professor_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_user_notifications_staff
       ON user_notifications (staff_id, created_at DESC);
+  `);
+
+  await client.query(`
+    ALTER TABLE user_notifications
+      ADD COLUMN IF NOT EXISTS is_read BOOLEAN NOT NULL DEFAULT FALSE;
   `);
 }

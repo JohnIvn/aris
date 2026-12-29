@@ -24,6 +24,32 @@ export class AnalyticsController {
     return this.analyticsService.report(report, period);
   }
 
+  @Get('attendance-monitoring/week')
+  attendanceWeek(@Query('start') start: string) {
+    if (
+      typeof start !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(start) ||
+      !Number.isFinite(Date.parse(start)) ||
+      new Date(`${start}T00:00:00Z`).toISOString().slice(0, 10) !== start
+    ) {
+      throw new BadRequestException('Select a valid week date.');
+    }
+    return this.analyticsService.attendanceWeek(start);
+  }
+
+  @Get('attendance-monitoring/policies')
+  attendancePolicies() {
+    return this.analyticsService.attendancePolicies();
+  }
+
+  @Put('attendance-monitoring/policies/:professorId')
+  saveAttendancePolicy(
+    @Param('professorId', ParseUUIDPipe) professorId: string,
+    @Body() body: unknown,
+  ) {
+    return this.analyticsService.saveAttendancePolicy(professorId, body);
+  }
+
   private checkPeriod(period: string) {
     if (
       typeof period !== 'string' ||

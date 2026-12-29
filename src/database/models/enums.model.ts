@@ -89,11 +89,15 @@ export async function createEnumTypes(client: Pool) {
       'performance_notification',
       'performance_updated',
       'performance_reviewed',
-      'performance_recorded'
+      'performance_recorded',
+      'attendance_alert'
     );
   EXCEPTION WHEN duplicate_object THEN NULL;
   END $$;
 `);
+  await client.query(`
+    ALTER TYPE notification_type ADD VALUE IF NOT EXISTS 'attendance_alert';
+  `);
 
   await client.query(`
     DO $$ BEGIN

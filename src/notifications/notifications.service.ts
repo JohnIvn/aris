@@ -39,6 +39,29 @@ export class NotificationsService {
     );
   }
 
+  async createAttendanceAlertNotification(
+    staffId: string,
+    alertId: string,
+    title: string,
+    description: string,
+  ) {
+    const result = await this.db.query<Notification>(
+      `INSERT INTO user_notifications
+         (staff_id, type, title, description, attendance_alert_id)
+       VALUES ($1, 'attendance_alert', $3, $4, $2)
+       ON CONFLICT (staff_id, attendance_alert_id)
+         WHERE type = 'attendance_alert' AND attendance_alert_id IS NOT NULL
+       DO NOTHING
+       RETURNING *`,
+      [staffId, alertId, title, description],
+    );
+    const notification = result.rows[0];
+    if (notification) {
+      this.realtimeGateway.emitNewNotification(staffId, notification);
+    }
+    return notification ?? null;
+  }
+
   /**
    * userId is a professor or a staff id. It goes into whichever column
    * matches; the CHECK constraint rejects ids found in neither table.

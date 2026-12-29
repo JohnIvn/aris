@@ -5,9 +5,33 @@ import { detectAcademicTerm } from '../professor-allocation/allocation-rules';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import {
+  addDays,
+  attendanceDayStatus,
+  manilaDateAndTime,
+  mondayOf,
+  weeklyHoursCompliance,
+  type AttendanceIssue,
+} from './attendance-monitoring';
+
+type AttendanceWeekDay = {
+  date: string;
+  expectedStart: string;
+  expectedEnd: string;
+  graceMinutes: number;
+  timeIn: string | null;
+  timeOut: string | null;
+  renderedHours: number;
+  status: string;
+  issues: AttendanceIssue[];
+};
 
 const faculty = "concat_ws(', ', p.lastname, p.firstname)";
 const latestAr = `SELECT DISTINCT ON (user_id) * FROM accomplishment_reports
@@ -117,8 +141,421 @@ const queries = new Map<string, string>([
 ]);
 
 @Injectable()
-export class AnalyticsService {
-  constructor(private readonly database: DatabaseService) {}
+export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(AnalyticsService.name);
+  private attendanceTimer: ReturnType<typeof setInterval> | null = null;
+  private attendanceCheckRunning = false;
+  private warnedNoHrRecipients = false;
+
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  onModuleInit() {
+    this.attendanceTimer = setInterval(() => {
+      void this.checkAttendanceAlerts().catch((error: unknown) => {
+        this.logger.error(
+          'Attendance alert check failed.',
+          error instanceof Error ? error.stack : String(error),
+        );
+      });
+    }, 60_000);
+    this.attendanceTimer.unref?.();
+    void this.checkAttendanceAlerts().catch((error: unknown) => {
+      this.logger.error(
+        'Initial attendance alert check failed.',
+        error instanceof Error ? error.stack : String(error),
+      );
+    });
+  }
+
+  onModuleDestroy() {
+    if (this.attendanceTimer) clearInterval(this.attendanceTimer);
+  }
+
+  async attendancePolicies() {
+    const result = await this.database.getClient().query(
+      `SELECT p.id AS professor_id, p.employee_id,
+          concat_ws(' ', p.firstname, p.lastname) AS professor_name,
+          p.department, pol.required_weekly_hours::float8 AS required_weekly_hours,
+          COALESCE(
+            jsonb_agg(jsonb_build_object(
+              'weekday', s.weekday,
+              'expected_start', to_char(s.expected_start, 'HH24:MI'),
+              'expected_end', to_char(s.expected_end, 'HH24:MI'),
+              'grace_minutes', s.grace_minutes
+            ) ORDER BY s.weekday) FILTER (WHERE s.weekday IS NOT NULL),
+            '[]'::jsonb
+          ) AS schedule
+       FROM user_professors p
+       LEFT JOIN professor_attendance_policies pol ON pol.professor_id = p.id
+       LEFT JOIN professor_attendance_schedules s ON s.professor_id = p.id
+       GROUP BY p.id, pol.required_weekly_hours
+       ORDER BY p.lastname, p.firstname, p.employee_id`,
+    );
+    return result.rows;
+  }
+
+  async saveAttendancePolicy(professorId: string, input: unknown) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException('Provide attendance policy settings.');
+    }
+
+    const body = input as Record<string, unknown>;
+    const requiredHours = body.required_weekly_hours;
+    const schedule = body.schedule;
+    if (
+      typeof requiredHours !== 'number' ||
+      !Number.isFinite(requiredHours) ||
+      requiredHours <= 0 ||
+      requiredHours > 168 ||
+      !Array.isArray(schedule) ||
+      schedule.length === 0 ||
+      schedule.length > 7
+    ) {
+      throw new BadRequestException(
+        'Provide weekly hours and at least one scheduled workday.',
+      );
+    }
+
+    const days = new Set<number>();
+    const scheduleRows = schedule.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new BadRequestException('Provide valid daily schedule settings.');
+      }
+      const row = item as Record<string, unknown>;
+      const weekday = row.weekday;
+      const start = row.expected_start;
+      const end = row.expected_end;
+      const grace = row.grace_minutes;
+      if (
+        typeof weekday !== 'number' ||
+        !Number.isInteger(weekday) ||
+        weekday < 0 ||
+        weekday > 6 ||
+        days.has(weekday) ||
+        typeof start !== 'string' ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start) ||
+        typeof end !== 'string' ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(end) ||
+        end <= start ||
+        typeof grace !== 'number' ||
+        !Number.isInteger(grace) ||
+        grace < 0 ||
+        grace > 120
+      ) {
+        throw new BadRequestException(
+          'Each workday needs a unique day, valid same-day start/end times, and 0–120 grace minutes.',
+        );
+      }
+      days.add(weekday);
+      return { weekday, start, end, grace };
+    });
+
+    const client = await this.database.getClient().connect();
+    try {
+      await client.query('BEGIN');
+      const policy = await client.query(
+        `INSERT INTO professor_attendance_policies (professor_id, required_weekly_hours)
+         SELECT id, $2 FROM user_professors WHERE id = $1
+         ON CONFLICT (professor_id) DO UPDATE
+           SET required_weekly_hours = EXCLUDED.required_weekly_hours,
+               updated_at = NOW()
+         RETURNING professor_id`,
+        [professorId, requiredHours],
+      );
+      if (!policy.rowCount) {
+        throw new NotFoundException('Professor not found.');
+      }
+
+      await client.query(
+        'DELETE FROM professor_attendance_schedules WHERE professor_id = $1',
+        [professorId],
+      );
+      for (const row of scheduleRows) {
+        await client.query(
+          `INSERT INTO professor_attendance_schedules
+             (professor_id, weekday, expected_start, expected_end, grace_minutes)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [professorId, row.weekday, row.start, row.end, row.grace],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    return { saved: true };
+  }
+
+  async attendanceWeek(requestedStart: string) {
+    const weekStart = mondayOf(requestedStart);
+    const weekEnd = addDays(weekStart, 6);
+    const result = await this.database.getClient().query<{
+      professor_id: string;
+      employee_id: string;
+      professor_name: string;
+      department: string | null;
+      required_weekly_hours: number | string | null;
+      rendered_hours: number | string;
+      weekday: number | null;
+      schedule_date: string | null;
+      expected_start: string | null;
+      expected_end: string | null;
+      grace_minutes: number | null;
+      time_in: string | null;
+      time_out: string | null;
+      has_missing_time_in: boolean;
+      has_missing_time_out: boolean;
+      day_hours: number | string | null;
+    }>(
+      `WITH days AS (${dtrDays}), daily AS (
+         SELECT professor_id, shift_date,
+           min(time_in)::text AS time_in,
+           max(time_out)::text AS time_out,
+           bool_or(time_in IS NULL) AS has_missing_time_in,
+           bool_or(time_out IS NULL) AS has_missing_time_out,
+           sum(CASE WHEN time_in IS NOT NULL AND time_out IS NOT NULL
+             THEN greatest(extract(epoch FROM (time_out - time_in)) / 3600, 0)
+             ELSE 0 END)::float8 AS day_hours
+         FROM days GROUP BY professor_id, shift_date
+       ), weekly AS (
+         SELECT professor_id, sum(day_hours)::float8 AS rendered_hours
+         FROM daily GROUP BY professor_id
+       )
+       SELECT p.id::text AS professor_id, p.employee_id,
+         concat_ws(' ', p.firstname, p.lastname) AS professor_name, p.department,
+         pol.required_weekly_hours::float8 AS required_weekly_hours,
+         COALESCE(w.rendered_hours, 0)::float8 AS rendered_hours,
+         s.weekday, calendar.day::date::text AS schedule_date,
+         to_char(s.expected_start, 'HH24:MI') AS expected_start,
+         to_char(s.expected_end, 'HH24:MI') AS expected_end,
+         s.grace_minutes, d.time_in, d.time_out,
+         COALESCE(d.has_missing_time_in, false) AS has_missing_time_in,
+         COALESCE(d.has_missing_time_out, false) AS has_missing_time_out,
+         COALESCE(d.day_hours, 0)::float8 AS day_hours
+       FROM user_professors p
+       LEFT JOIN professor_attendance_policies pol ON pol.professor_id = p.id
+       LEFT JOIN weekly w ON w.professor_id = p.id
+       LEFT JOIN professor_attendance_schedules s ON s.professor_id = p.id
+       LEFT JOIN LATERAL generate_series($1::date, $2::date, INTERVAL '1 day')
+         AS calendar(day) ON s.weekday = extract(dow FROM calendar.day)::int
+       LEFT JOIN daily d ON d.professor_id = p.id AND d.shift_date = calendar.day::date
+       ORDER BY p.lastname, p.firstname, s.weekday`,
+      [weekStart, weekEnd],
+    );
+
+    const now = manilaDateAndTime();
+    const professors = new Map<
+      string,
+      {
+        professorId: string;
+        employeeId: string;
+        name: string;
+        department: string | null;
+        requiredWeeklyHours: number | null;
+        renderedHours: number;
+        remainingHours: number | null;
+        compliant: boolean | null;
+        days: AttendanceWeekDay[];
+      }
+    >();
+
+    for (const row of result.rows) {
+      const required =
+        row.required_weekly_hours == null
+          ? null
+          : Number(row.required_weekly_hours);
+      const rendered = Number(row.rendered_hours);
+      let professor = professors.get(row.professor_id);
+      if (!professor) {
+        professor = {
+          professorId: row.professor_id,
+          employeeId: row.employee_id,
+          name: row.professor_name,
+          department: row.department,
+          requiredWeeklyHours: required,
+          renderedHours: rendered,
+          remainingHours:
+            required == null ? null : Math.max(0, required - rendered),
+          compliant: weeklyHoursCompliance(
+            rendered,
+            required,
+            weekEnd,
+            now.date,
+          ),
+          days: [],
+        };
+        professors.set(row.professor_id, professor);
+      }
+      if (
+        row.schedule_date &&
+        row.expected_start &&
+        row.expected_end &&
+        row.grace_minutes != null
+      ) {
+        const result = attendanceDayStatus(
+          row.schedule_date,
+          row.expected_start,
+          row.expected_end,
+          row.grace_minutes,
+          row.time_in?.slice(0, 5) ?? null,
+          row.time_out?.slice(0, 5) ?? null,
+          now,
+          row.has_missing_time_in,
+          row.has_missing_time_out,
+        );
+        professor.days.push({
+          date: row.schedule_date,
+          expectedStart: row.expected_start,
+          expectedEnd: row.expected_end,
+          graceMinutes: row.grace_minutes,
+          timeIn: row.time_in?.slice(0, 5) ?? null,
+          timeOut: row.time_out?.slice(0, 5) ?? null,
+          renderedHours: Number(row.day_hours ?? 0),
+          status: result.status,
+          issues: result.issues,
+        });
+      }
+    }
+
+    return {
+      weekStart,
+      weekEnd,
+      professors: [...professors.values()],
+    };
+  }
+
+  private async checkAttendanceAlerts() {
+    if (this.attendanceCheckRunning) return;
+    this.attendanceCheckRunning = true;
+    try {
+      const now = manilaDateAndTime();
+      const currentWeek = mondayOf(now.date);
+      const previousWeek = addDays(currentWeek, -7);
+      const recipients = await this.database.getClient().query<{ id: string }>(
+        `SELECT s.id::text AS id
+           FROM user_staffs s
+           JOIN staff_roles r ON r.name = s.position
+           WHERE (upper(r.name) = 'HR' OR upper(COALESCE(r.code, '')) = 'HR')
+             AND r.is_active AND NOT s.is_banned`,
+      );
+      if (recipients.rows.length) {
+        this.warnedNoHrRecipients = false;
+      } else if (!this.warnedNoHrRecipients) {
+        this.logger.warn(
+          'Attendance alerts are being recorded, but no active HR staff can receive them.',
+        );
+        this.warnedNoHrRecipients = true;
+      }
+
+      const reports = await Promise.all([
+        this.attendanceWeek(previousWeek),
+        this.attendanceWeek(currentWeek),
+      ]);
+      for (const report of reports) {
+        for (const professor of report.professors) {
+          for (const day of professor.days) {
+            const issueTypes: Record<AttendanceIssue, string> = {
+              'Missing time-in': 'missing_time_in',
+              'Missing time-out': 'missing_time_out',
+              'Late arrival': 'late_arrival',
+              'Early departure': 'early_departure',
+            };
+            for (const issue of day.issues) {
+              const alertType = issueTypes[issue];
+              if (!alertType) continue;
+              await this.recordAttendanceAlert(
+                professor.professorId,
+                day.date,
+                alertType,
+                {
+                  issue,
+                  expectedStart: day.expectedStart,
+                  expectedEnd: day.expectedEnd,
+                  timeIn: day.timeIn,
+                  timeOut: day.timeOut,
+                },
+                `Attendance alert: ${issue}`,
+                `${professor.name} — ${issue.toLowerCase()} on ${day.date}. Expected ${day.expectedStart}–${day.expectedEnd}; recorded ${day.timeIn ?? 'no time-in'}–${day.timeOut ?? 'no time-out'}.`,
+                recipients.rows.map((recipient) => recipient.id),
+              );
+            }
+          }
+        }
+      }
+
+      const completedWeek = reports[0];
+      for (const professor of completedWeek.professors) {
+        if (
+          professor.requiredWeeklyHours == null ||
+          professor.compliant !== false
+        ) {
+          continue;
+        }
+        await this.recordAttendanceAlert(
+          professor.professorId,
+          completedWeek.weekStart,
+          'insufficient_weekly_hours',
+          {
+            weekStart: completedWeek.weekStart,
+            weekEnd: completedWeek.weekEnd,
+            renderedHours: professor.renderedHours,
+            requiredWeeklyHours: professor.requiredWeeklyHours,
+          },
+          'Attendance alert: Insufficient weekly hours',
+          `${professor.name} rendered ${professor.renderedHours.toFixed(1)} of ${professor.requiredWeeklyHours} required hours for ${completedWeek.weekStart}–${completedWeek.weekEnd}.`,
+          recipients.rows.map((recipient) => recipient.id),
+        );
+      }
+    } finally {
+      this.attendanceCheckRunning = false;
+    }
+  }
+
+  private async recordAttendanceAlert(
+    professorId: string,
+    attendanceDate: string,
+    alertType: string,
+    details: Record<string, unknown>,
+    title: string,
+    description: string,
+    recipients: string[],
+  ) {
+    const db = this.database.getClient();
+    const inserted = await db.query<{ id: string }>(
+      `INSERT INTO attendance_monitoring_alerts
+         (professor_id, attendance_date, alert_type, details)
+       VALUES ($1, $2::date, $3, $4::jsonb)
+       ON CONFLICT (professor_id, attendance_date, alert_type)
+       DO NOTHING
+       RETURNING id::text AS id`,
+      [professorId, attendanceDate, alertType, JSON.stringify(details)],
+    );
+    const existing = inserted.rows[0]
+      ? null
+      : await db.query<{ id: string }>(
+          `SELECT id::text AS id FROM attendance_monitoring_alerts
+           WHERE professor_id = $1 AND attendance_date = $2::date AND alert_type = $3`,
+          [professorId, attendanceDate, alertType],
+        );
+    const alertId = inserted.rows[0]?.id ?? existing?.rows[0]?.id;
+    if (!alertId) {
+      throw new Error('Attendance alert could not be persisted.');
+    }
+    for (const staffId of recipients) {
+      await this.notifications.createAttendanceAlertNotification(
+        staffId,
+        alertId,
+        title,
+        description,
+      );
+    }
+  }
 
   async report(name: string, period: string) {
     if (name === 'completion-history' || name === 'recurring-attendance') {
