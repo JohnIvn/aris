@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createClient } from '@supabase/supabase-js';
 import { DatabaseService } from '../database/database.service';
+import { MetricsCollectorService } from '../system-monitoring/metrics-collector.service';
 import { ProfessorsService } from '../professors/professors.service';
 import { UserSession } from '../lib/data/interfaces';
 import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
@@ -26,6 +27,7 @@ export class DatabaseManagementService
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly professorsService: ProfessorsService,
+    private readonly metricsCollector: MetricsCollectorService,
   ) {}
 
   onModuleInit() {
@@ -151,6 +153,10 @@ export class DatabaseManagementService
     try {
       await this.runPgDump(filePath);
       const content = await readFile(filePath);
+      this.metricsCollector.recordBackgroundDatabaseEgress(
+        'database-backup',
+        content.length,
+      );
       const checksum = createHash('sha256').update(content).digest('hex');
       const supabase = this.getSupabase();
       const storagePath = `${new Date().getUTCFullYear()}/${name}`;

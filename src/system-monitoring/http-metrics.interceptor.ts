@@ -7,6 +7,7 @@ import {
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { MetricsCollectorService } from './metrics-collector.service';
+import { requestEgressContext } from './request-egress-context';
 
 @Injectable()
 export class HttpMetricsInterceptor implements NestInterceptor {
@@ -16,31 +17,38 @@ export class HttpMetricsInterceptor implements NestInterceptor {
     const http = context.switchToHttp();
     const req = http.getRequest();
     const startTime = Date.now();
+    const route = req.routeOptions?.url ?? req.routerPath ?? req.url ?? '/';
+    const databaseUsage = { queryCount: 0, estimatedResultBytes: 0 };
 
-    return next.handle().pipe(
-      tap({
-        next: () => {
-          const res = http.getResponse();
-          const duration = Math.max(1, Date.now() - startTime);
-          const statusCode = res?.statusCode || 200;
-          this.metrics.record(
-            req.method || 'GET',
-            req.url || '/',
-            statusCode,
-            duration,
-          );
-        },
-        error: (err) => {
-          const duration = Math.max(1, Date.now() - startTime);
-          const statusCode = err?.status || err?.statusCode || 500;
-          this.metrics.record(
-            req.method || 'GET',
-            req.url || '/',
-            statusCode,
-            duration,
-          );
-        },
-      }),
+    return new Observable((subscriber) =>
+      requestEgressContext.run(databaseUsage, () =>
+        next
+          .handle()
+          .pipe(
+            tap({
+              next: () => {
+                const res = http.getResponse();
+                this.metrics.record(
+                  req.method || 'GET',
+                  route,
+                  res?.statusCode || 200,
+                  Math.max(1, Date.now() - startTime),
+                  databaseUsage,
+                );
+              },
+              error: (err) => {
+                this.metrics.record(
+                  req.method || 'GET',
+                  route,
+                  err?.status || err?.statusCode || 500,
+                  Math.max(1, Date.now() - startTime),
+                  databaseUsage,
+                );
+              },
+            }),
+          )
+          .subscribe(subscriber),
+      ),
     );
   }
 }

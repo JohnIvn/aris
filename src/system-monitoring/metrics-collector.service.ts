@@ -17,11 +17,20 @@ export interface RequestRecord {
   timestamp: number;
 }
 
+export interface DatabaseEgressRoute {
+  method: string;
+  path: string;
+  requests: number;
+  queryCount: number;
+  estimatedResultBytes: number;
+}
+
 @Injectable()
 export class MetricsCollectorService {
   private readonly records: RequestRecord[] = [];
   private readonly maxRecords = 2000;
   private readonly serverStartTime = Date.now();
+  private readonly databaseEgress = new Map<string, DatabaseEgressRoute>();
 
   // Baseline standard endpoints seeded for realistic tracking
   private readonly baselineEndpoints: Record<
@@ -92,6 +101,7 @@ export class MetricsCollectorService {
     rawUrl: string,
     statusCode: number,
     durationMs: number,
+    databaseUsage?: { queryCount: number; estimatedResultBytes: number },
   ) {
     const path = this.normalizePath(rawUrl);
     const key = `${method.toUpperCase()} ${path}`;
@@ -116,6 +126,62 @@ export class MetricsCollectorService {
     if (statusCode >= 400) ep.errorCount++;
     ep.durations.push(durationMs);
     if (ep.durations.length > 50) ep.durations.shift();
+
+    if (databaseUsage && databaseUsage.queryCount > 0) {
+      this.recordDatabaseEgress(
+        method,
+        path,
+        databaseUsage.queryCount,
+        databaseUsage.estimatedResultBytes,
+      );
+    }
+  }
+
+  recordBackgroundDatabaseEgress(name: string, estimatedResultBytes: number) {
+    this.recordDatabaseEgress(
+      'BACKGROUND',
+      `/${name}`,
+      0,
+      estimatedResultBytes,
+    );
+  }
+
+  getDatabaseEgress() {
+    const routes = Array.from(this.databaseEgress.values()).sort(
+      (a, b) => b.estimatedResultBytes - a.estimatedResultBytes,
+    );
+
+    return {
+      instanceStartedAt: new Date(this.serverStartTime).toISOString(),
+      totalEstimatedResultBytes: routes.reduce(
+        (total, route) => total + route.estimatedResultBytes,
+        0,
+      ),
+      totalQueries: routes.reduce((total, route) => total + route.queryCount, 0),
+      routes,
+    };
+  }
+
+  private recordDatabaseEgress(
+    method: string,
+    path: string,
+    queryCount: number,
+    estimatedResultBytes: number,
+  ) {
+    const normalizedMethod = method.toUpperCase();
+    const key = `${normalizedMethod} ${path}`;
+    const current = this.databaseEgress.get(key) ?? {
+      method: normalizedMethod,
+      path,
+      requests: 0,
+      queryCount: 0,
+      estimatedResultBytes: 0,
+    };
+
+    current.requests++;
+    current.queryCount += queryCount;
+    current.estimatedResultBytes += estimatedResultBytes;
+    this.databaseEgress.set(key, current);
   }
 
   /**

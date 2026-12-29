@@ -457,6 +457,14 @@ export class SystemMonitoringService {
     }
   }
 
+  getDatabaseEgress() {
+    return SuccessHandler(
+      'Successfully fetched estimated database egress',
+      200,
+      this.metricsCollector.getDatabaseEgress(),
+    );
+  }
+
   private error(error: unknown) {
     return ErrorHandler(
       error instanceof Error ? error.message : 'Server Error',

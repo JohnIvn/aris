@@ -1,7 +1,7 @@
 import { createPlanningRecords } from './models/planning_records.model';
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { createAnalyticsRecords } from './models/analytics_records.model';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import * as dotenv from 'dotenv';
 import chalk from 'chalk';
 import { createEnumTypes } from './models/enums.model';
@@ -41,6 +41,7 @@ import createBiometricsTransactions from './models/biometrics_transactions.model
 import createUserIdBiometricsModel from './models/user_id_biometrics.model';
 import createDocumentFormatIdentifierModel from './models/document_format_identifier.model';
 import { createProfessorAllocations } from './models/professor_allocations.model';
+import { requestEgressContext } from '../system-monitoring/request-egress-context';
 
 dotenv.config();
 
@@ -78,6 +79,7 @@ export class DatabaseService implements OnModuleInit {
       statement_timeout: 10000,
     });
 
+    this.pool.on('connect', (client) => this.trackQueryResults(client));
     this.pool.on('error', (error) => {
       console.error(chalk.red.bold('[DATABASE POOL ERROR]'), error.message);
     });
@@ -224,5 +226,66 @@ export class DatabaseService implements OnModuleInit {
 
   getClient(): Pool {
     return this.pool;
+  }
+
+  private trackQueryResults(client: PoolClient) {
+    client.query = new Proxy(client.query, {
+      apply: (target, thisArg, args) => {
+        let callbackIndex = -1;
+        for (let index = args.length - 1; index >= 0; index--) {
+          if (typeof args[index] === 'function') {
+            callbackIndex = index;
+            break;
+          }
+        }
+
+        if (callbackIndex >= 0) {
+          const callback = args[callbackIndex];
+          args[callbackIndex] = (...callbackArgs: unknown[]) => {
+            if (!callbackArgs[0]) this.recordEstimatedResult(callbackArgs[1]);
+            return Reflect.apply(callback, thisArg, callbackArgs);
+          };
+          return Reflect.apply(target, thisArg, args);
+        }
+
+        const result = Reflect.apply(target, thisArg, args);
+        if (result instanceof Promise) {
+          return result.then((queryResult: unknown) => {
+            this.recordEstimatedResult(queryResult);
+            return queryResult;
+          });
+        }
+        return result;
+      },
+    });
+  }
+
+  private recordEstimatedResult(result: unknown) {
+    if (
+      typeof result !== 'object' ||
+      result === null ||
+      !('rows' in result) ||
+      !Array.isArray(result.rows)
+    ) {
+      return;
+    }
+
+    const request = requestEgressContext.getStore();
+    if (!request) return;
+
+    request.queryCount++;
+    try {
+      for (const row of result.rows) {
+        const serializedRow = JSON.stringify(row);
+        if (serializedRow !== undefined) {
+          request.estimatedResultBytes += Buffer.byteLength(serializedRow);
+        }
+      }
+    } catch (error) {
+      console.error(
+        '[DATABASE EGRESS METRICS ERROR]',
+        error instanceof Error ? error.message : error,
+      );
+    }
   }
 }

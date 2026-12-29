@@ -65,4 +65,9 @@ export class SystemMonitoringController {
   getSystemLogs() {
     return this.service.getSystemLogs();
   }
+
+  @Get('egress')
+  getDatabaseEgress() {
+    return this.service.getDatabaseEgress();
+  }
 }
