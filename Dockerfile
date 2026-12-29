@@ -16,12 +16,19 @@ COPY src ./src
 RUN npm run build
 
 # ---------- Runtime stage ----------
-FROM node:22-alpine AS runner
+FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
-# Install production dependencies and the PostgreSQL client used by manual backups
-RUN apk add --no-cache python3 make g++ postgresql-client
+# Install LibreOffice for DOCX previews and the PostgreSQL client used by manual backups.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      libreoffice-writer \
+      fonts-liberation \
+      fonts-crosextra-caladea \
+      fonts-crosextra-carlito \
+      postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
 COPY package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
 

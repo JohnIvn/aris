@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   DefaultValuePipe,
   Delete,
@@ -11,6 +12,7 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ReportsService } from './reports.service';
@@ -31,16 +33,21 @@ import { type UserSession } from '../lib/data/interfaces';
 import { JwtCookieGuard } from '../lib/guards/jwt.guard';
 import { Roles } from '../lib/decorators/roles.decorator';
 import { BucketFormat, ReportsBucketService } from './reports-bucket.service';
-import { type FastifyRequest } from 'fastify';
+import { ReportsDocumentPreviewService } from './reports-document-preview.service';
+import { type FastifyReply, type FastifyRequest } from 'fastify';
 
 // :format is validated against BucketFormat ('ar' | 'dtr'); anything else is a 400
 const FormatParam = Param('format', new ParseEnumPipe(BucketFormat));
+const MAX_DOCX_PREVIEW_BYTES = 20 * 1024 * 1024;
+const BASE64_PATTERN =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 @Controller('reports')
 export class ReportsController {
   constructor(
     private readonly reportsService: ReportsService,
     private readonly reportsBucketService: ReportsBucketService,
+    private readonly reportsDocumentPreviewService: ReportsDocumentPreviewService,
   ) {}
 
   @Get('mobile')
@@ -195,6 +202,60 @@ export class ReportsController {
   @Get('formats/:format/download')
   downloadFile(@FormatParam format: BucketFormat, @Query('name') name: string) {
     return this.reportsBucketService.getFile(format, name);
+  }
+
+  @Get('formats/:format/preview')
+  @Roles('admin')
+  @UseGuards(JwtCookieGuard)
+  async previewFile(
+    @FormatParam format: BucketFormat,
+    @Query('name') name: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const docx = await this.reportsBucketService.getFileBytes(format, name);
+    const pdf = await this.reportsDocumentPreviewService.convertDocxToPdf(docx);
+
+    return this.sendPdfPreview(reply, pdf);
+  }
+
+  @Post('formats/:format/preview')
+  @Roles('admin', 'staff')
+  @UseGuards(JwtCookieGuard)
+  async previewGeneratedFile(
+    @FormatParam _format: BucketFormat,
+    @Body() data: { content?: string },
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const content = data?.content;
+    const maxBase64Length = Math.ceil(MAX_DOCX_PREVIEW_BYTES / 3) * 4;
+    if (
+      typeof content !== 'string' ||
+      content.length === 0 ||
+      content.length > maxBase64Length ||
+      !BASE64_PATTERN.test(content)
+    ) {
+      throw new BadRequestException('A valid base64 DOCX file is required.');
+    }
+
+    const docx = Buffer.from(content, 'base64');
+    if (
+      docx.length === 0 ||
+      docx.length > MAX_DOCX_PREVIEW_BYTES ||
+      docx.toString('base64') !== content
+    ) {
+      throw new BadRequestException('A valid base64 DOCX file is required.');
+    }
+
+    const pdf = await this.reportsDocumentPreviewService.convertDocxToPdf(docx);
+    return this.sendPdfPreview(reply, pdf);
+  }
+
+  private sendPdfPreview(reply: FastifyReply, pdf: Buffer): Buffer {
+    reply
+      .header('Content-Type', 'application/pdf')
+      .header('Content-Disposition', 'inline; filename="document-preview.pdf"')
+      .header('Cache-Control', 'private, no-store');
+    return pdf;
   }
 
   @Post('formats/:format/files')

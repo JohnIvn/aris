@@ -1,4 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { MultipartFile } from '@fastify/multipart';
 import type { UserSession } from '../lib/data/interfaces';
@@ -182,6 +188,31 @@ export class ReportsBucketService {
         500,
       );
     }
+  }
+
+  async getFileBytes(
+    format: BucketFormat,
+    name: string | undefined,
+  ): Promise<Buffer> {
+    const { bucket, label } = FORMATS[format];
+    if (!name || name.includes('/') || name.includes('\\')) {
+      throw new BadRequestException(`A valid ${label} filename is required`);
+    }
+
+    const supabase = this.getSupabase();
+    await this.ensureBucket(supabase, format);
+    const { data, error } = await supabase.storage.from(bucket).download(name);
+    if (error) {
+      if (/not found/i.test(error.message)) {
+        throw new NotFoundException(`${label} file was not found`);
+      }
+      this.logger.error(`Unable to download ${label} file: ${error.message}`);
+      throw new InternalServerErrorException(
+        `Unable to download ${label} file`,
+      );
+    }
+
+    return Buffer.from(await data.arrayBuffer());
   }
 
   async setMainFile(

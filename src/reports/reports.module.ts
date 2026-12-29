@@ -2,9 +2,14 @@ import { Module } from '@nestjs/common';
 import { ReportsService } from './reports.service';
 import { ReportsController } from './reports.controller';
 import { ReportsBucketService } from './reports-bucket.service';
+import { ReportsDocumentPreviewService } from './reports-document-preview.service';
 
 @Module({
   controllers: [ReportsController],
-  providers: [ReportsService, ReportsBucketService],
+  providers: [
+    ReportsService,
+    ReportsBucketService,
+    ReportsDocumentPreviewService,
+  ],
 })
 export class ReportsModule {}
