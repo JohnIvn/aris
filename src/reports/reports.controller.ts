@@ -219,7 +219,7 @@ export class ReportsController {
   }
 
   @Post('formats/:format/preview')
-  @Roles('admin', 'staff')
+  @Roles('admin', 'staff', 'professor')
   @UseGuards(JwtCookieGuard)
   async previewGeneratedFile(
     @FormatParam _format: BucketFormat,

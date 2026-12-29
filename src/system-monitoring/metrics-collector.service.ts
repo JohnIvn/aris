@@ -157,7 +157,10 @@ export class MetricsCollectorService {
         (total, route) => total + route.estimatedResultBytes,
         0,
       ),
-      totalQueries: routes.reduce((total, route) => total + route.queryCount, 0),
+      totalQueries: routes.reduce(
+        (total, route) => total + route.queryCount,
+        0,
+      ),
       routes,
     };
   }

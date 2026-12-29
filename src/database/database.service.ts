@@ -229,7 +229,7 @@ export class DatabaseService implements OnModuleInit {
   }
 
   private trackQueryResults(client: PoolClient) {
-    client.query = new Proxy(client.query, {
+    client.query = new Proxy(client.query.bind(client), {
       apply: (target, thisArg, args) => {
         let callbackIndex = -1;
         for (let index = args.length - 1; index >= 0; index--) {
