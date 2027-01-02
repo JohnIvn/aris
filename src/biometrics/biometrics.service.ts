@@ -515,7 +515,7 @@ export class BiometricsService {
                 t.last_name,
                 t.department,
                 t.position,
-                t.punch_time AS last_punch_time
+                to_char(t.punch_time, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_punch_time
          FROM user_id_biometrics ub
          LEFT JOIN LATERAL (
            SELECT emp_code, first_name, last_name, department, position, punch_time
@@ -715,6 +715,7 @@ export class BiometricsService {
       const result = await this.db.query(
         `
       SELECT t.*,
+             to_char(t.punch_time, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS punch_time,
              (ub.professor_id IS NOT NULL OR ub.staff_id IS NOT NULL) AS is_assigned,
              COALESCE(ub.professor_id, ub.staff_id) AS user_id,
              CASE WHEN ub.professor_id IS NOT NULL THEN 'professor'
