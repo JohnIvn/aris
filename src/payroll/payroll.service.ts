@@ -12,6 +12,7 @@ import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
 import { PayrollData } from '../lib/data/payroll.interface';
 import { UserSession } from '../lib/data/interfaces';
 import { LoggerService } from '../logger/logger.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   PayrollConfig,
   DEFAULT_PAYROLL_CONFIG,
@@ -23,6 +24,7 @@ export class PayrollService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly loggerService: LoggerService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   private get db() {
@@ -479,6 +481,16 @@ export class PayrollService {
         );
       }
 
+      void this.notificationsService
+        .createCustomNotification(
+          user_id,
+          'payroll_ready',
+          'Payroll Ready to be Received',
+          `Your payroll record has been posted and is ready to be received.`,
+          null,
+        )
+        .catch(() => {});
+
       return SuccessHandler('Successfully Recorded Payroll', 200, { response });
     } catch (error) {
       if (error instanceof Error) {
@@ -492,13 +504,18 @@ export class PayrollService {
     try {
       const { id, salary, date_received } = data;
 
-      const response = await this.db.query<{ id: string }>(
+      const response = await this.db.query<{
+        id: string;
+        user_id: string | null;
+        professor_id: string | null;
+        period: string | null;
+      }>(
         `UPDATE payroll
             SET 
                 salary = COALESCE($1, salary),
                 date_received = COALESCE($2, date_received)
             WHERE id = $3
-            RETURNING id`,
+            RETURNING id, user_id, professor_id, period`,
         [salary, date_received, id],
       );
 
@@ -523,6 +540,20 @@ export class PayrollService {
         role: user.role,
         metadata: { payroll_id: id },
       });
+
+      const updatedRow = response.rows[0];
+      const targetUserId = updatedRow?.professor_id || updatedRow?.user_id;
+      if (targetUserId) {
+        void this.notificationsService
+          .createCustomNotification(
+            targetUserId,
+            'payroll_updated',
+            'Payroll Updated',
+            `Your payroll${updatedRow.period ? ` for ${updatedRow.period}` : ''} has been updated.`,
+            null,
+          )
+          .catch(() => {});
+      }
 
       return SuccessHandler('Successfully Recorded Payroll', 200, { response });
     } catch (error) {

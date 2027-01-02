@@ -555,6 +555,18 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
         description,
       );
     }
+    if (
+      alertType === 'missing_time_in' ||
+      alertType === 'missing_time_out' ||
+      alertType === 'missing_both'
+    ) {
+      await this.notifications.createProfessorAttendanceAlertNotification(
+        professorId,
+        alertId,
+        title,
+        description,
+      );
+    }
   }
 
   async report(name: string, period: string) {

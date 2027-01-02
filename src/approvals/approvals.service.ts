@@ -4,6 +4,8 @@ import { DatabaseService } from '../database/database.service';
 import { LoggerService } from '../logger/logger.service';
 import { ErrorHandler, SuccessHandler } from '../lib/utils/handlers';
 import { UserSession } from '../lib/data/interfaces';
+import { NotificationType } from '../lib/data/types';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   PayrollConfig,
   DEFAULT_PAYROLL_CONFIG,
@@ -242,6 +244,7 @@ export class ApprovalsService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly loggerService: LoggerService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   private get client() {
@@ -1192,6 +1195,13 @@ export class ApprovalsService {
       if (action !== 'Approve' && action !== 'Disapprove')
         return ErrorHandler('Invalid decision.', 400);
       const client = await this.client.connect();
+      const pendingNotifications: Array<{
+        userId: string;
+        type: NotificationType;
+        title: string;
+        description: string;
+        reportId: string | null;
+      }> = [];
       try {
         await client.query('BEGIN');
         const result = await this.applyDecision(
@@ -1200,8 +1210,22 @@ export class ApprovalsService {
           id,
           action,
           remark,
+          pendingNotifications,
         );
         await client.query(result.ok ? 'COMMIT' : 'ROLLBACK');
+        if (result.ok) {
+          for (const notif of pendingNotifications) {
+            void this.notificationsService
+              .createCustomNotification(
+                notif.userId,
+                notif.type,
+                notif.title,
+                notif.description,
+                notif.reportId,
+              )
+              .catch(() => {});
+          }
+        }
         return result;
       } catch (error) {
         await client.query('ROLLBACK');
@@ -1223,6 +1247,13 @@ export class ApprovalsService {
     id: string,
     action: string,
     remark?: string,
+    pendingNotifications: Array<{
+      userId: string;
+      type: NotificationType;
+      title: string;
+      description: string;
+      reportId: string | null;
+    }> = [],
   ) {
     const staffRole =
       user.role === 'staff'
@@ -1239,7 +1270,7 @@ export class ApprovalsService {
     const headApproval = isHead && action === 'Approve';
     // Check if item is DTR Submission
     const dtrSubmission = await client.query(
-      `SELECT id, approval_stage, status, workflow_snapshot, current_stage
+      `SELECT id, professor_id, period_start, period_end, approval_stage, status, workflow_snapshot, current_stage
          FROM dtr_submissions
         WHERE id = $1
         LIMIT 1 FOR UPDATE`,
@@ -1455,6 +1486,47 @@ export class ApprovalsService {
       );
       if (!log.ok) return log;
 
+      if (dtr.professor_id) {
+        const dtrPeriod =
+          dtr.period_start && dtr.period_end
+            ? `${formatDate(dtr.period_start)} – ${formatDate(dtr.period_end)}`
+            : 'Current period';
+        if (isDisapproved) {
+          pendingNotifications.push({
+            userId: dtr.professor_id,
+            type: 'ar_returned',
+            title: 'DTR Returned for Correction',
+            description: `Your DTR (${dtrPeriod}) was returned at ${currentStage?.label || 'review'}. ${remarkText}`,
+            reportId: null,
+          });
+        } else if (isFinalStage) {
+          pendingNotifications.push({
+            userId: dtr.professor_id,
+            type: 'ar_approved',
+            title: 'DTR Fully Approved',
+            description: `Your DTR (${dtrPeriod}) completed the full approval flow.`,
+            reportId: null,
+          });
+          if (dtrPayrollResult) {
+            pendingNotifications.push({
+              userId: dtr.professor_id,
+              type: 'payroll_ready',
+              title: 'Payroll Ready to be Received',
+              description: `Your DTR payroll for ${dtrPayrollResult.period} is ready (${Number(dtrPayrollResult.amount).toLocaleString('en-PH', { style: 'currency', currency: 'PHP' })}).`,
+              reportId: null,
+            });
+          }
+        } else if (nextStage) {
+          pendingNotifications.push({
+            userId: dtr.professor_id,
+            type: 'ar_forwarded',
+            title: 'DTR Forwarded',
+            description: `Your DTR (${dtrPeriod}) was approved at ${currentStage?.label || 'review'} and forwarded to ${nextStage.label}.`,
+            reportId: null,
+          });
+        }
+      }
+
       return SuccessHandler('DTR decision saved successfully', 200, {
         id,
         action,
@@ -1467,7 +1539,7 @@ export class ApprovalsService {
 
     // Check if it's an Accomplishment Report
     const arCheck = await client.query(
-      `SELECT id, approval_stage, current_stage, workflow_snapshot, submission_status, payroll_availability, payroll_received
+      `SELECT id, user_id, submission_reference, period_start, period_end, approval_stage, current_stage, workflow_snapshot, submission_status, payroll_availability, payroll_received
          FROM accomplishment_reports
         WHERE id = $1 LIMIT 1 FOR UPDATE`,
       [id],
@@ -1790,6 +1862,48 @@ export class ApprovalsService {
       client,
     );
     if (!log.ok) return log;
+
+    if (ar.user_id) {
+      const arLabel =
+        ar.submission_reference ||
+        (ar.period_start && ar.period_end
+          ? `${formatDate(ar.period_start)} – ${formatDate(ar.period_end)}`
+          : 'Accomplishment Report');
+      if (isDisapproved) {
+        pendingNotifications.push({
+          userId: ar.user_id,
+          type: 'ar_returned',
+          title: 'Accomplishment Report Returned',
+          description: `Your Accomplishment Report (${arLabel}) was returned at ${currentStage?.label || 'review'}. ${remark || `Returned to faculty for correction.`}`,
+          reportId: id,
+        });
+      } else if (isFinalStage) {
+        pendingNotifications.push({
+          userId: ar.user_id,
+          type: 'ar_approved',
+          title: 'Accomplishment Report Approved',
+          description: `Your Accomplishment Report (${arLabel}) completed the full approval flow.`,
+          reportId: id,
+        });
+        if (payrollResult) {
+          pendingNotifications.push({
+            userId: ar.user_id,
+            type: 'payroll_ready',
+            title: 'Payroll Ready to be Received',
+            description: `Your AR payroll for ${payrollResult.period} is ready (${Number(payrollResult.amount).toLocaleString('en-PH', { style: 'currency', currency: 'PHP' })}).`,
+            reportId: null,
+          });
+        }
+      } else if (nextStage) {
+        pendingNotifications.push({
+          userId: ar.user_id,
+          type: 'ar_forwarded',
+          title: 'Accomplishment Report Forwarded',
+          description: `Your Accomplishment Report (${arLabel}) was approved at ${currentStage?.label || 'review'} and forwarded to ${nextStage.label}.`,
+          reportId: id,
+        });
+      }
+    }
 
     return SuccessHandler('Report decision saved successfully', 200, {
       id,

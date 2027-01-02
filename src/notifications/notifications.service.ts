@@ -1,4 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { Notification } from '../lib/data/notifications.interface';
 import { SuccessHandler, ErrorHandler } from '../lib/utils/handlers';
@@ -12,12 +17,41 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { getUserById } from '../lib/utils/helpers';
 
 @Injectable()
-export class NotificationsService {
+export class NotificationsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(NotificationsService.name);
+  private cutoffTimer: ReturnType<typeof setInterval> | null = null;
+  private cutoffRunning = false;
+
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly loggerService: LoggerService, // Temporart
     private readonly realtimeGateway: RealtimeGateway,
   ) {}
+
+  onModuleInit() {
+    this.cutoffTimer = setInterval(
+      () => {
+        void this.checkCutoffReminders().catch((error: unknown) => {
+          this.logger.error(
+            'Cutoff reminder check failed.',
+            error instanceof Error ? error.stack : String(error),
+          );
+        });
+      },
+      60 * 60 * 1000,
+    );
+    this.cutoffTimer.unref?.();
+    void this.checkCutoffReminders().catch((error: unknown) => {
+      this.logger.error(
+        'Initial cutoff reminder check failed.',
+        error instanceof Error ? error.stack : String(error),
+      );
+    });
+  }
+
+  onModuleDestroy() {
+    if (this.cutoffTimer) clearInterval(this.cutoffTimer);
+  }
 
   private get db() {
     return this.databaseService.getClient();
@@ -60,6 +94,125 @@ export class NotificationsService {
       this.realtimeGateway.emitNewNotification(staffId, notification);
     }
     return notification ?? null;
+  }
+
+  async createProfessorAttendanceAlertNotification(
+    professorId: string,
+    alertId: string,
+    title: string,
+    description: string,
+  ) {
+    const existing = await this.db.query<{ id: string }>(
+      `SELECT id FROM user_notifications
+        WHERE professor_id = $1
+          AND type = 'attendance_alert'
+          AND attendance_alert_id = $2
+        LIMIT 1`,
+      [professorId, alertId],
+    );
+    if (existing.rows.length > 0) return null;
+
+    const result = await this.db.query<Notification>(
+      `INSERT INTO user_notifications
+         (professor_id, type, title, description, attendance_alert_id)
+       VALUES ($1, 'attendance_alert', $3, $4, $2)
+       RETURNING *`,
+      [professorId, alertId, title, description],
+    );
+    const notification = result.rows[0];
+    if (notification) {
+      this.realtimeGateway.emitNewNotification(professorId, notification);
+    }
+    return notification ?? null;
+  }
+
+  async checkCutoffReminders() {
+    if (this.cutoffRunning) return;
+    this.cutoffRunning = true;
+    try {
+      const manilaNow = new Date(
+        new Date().toLocaleString('en-US', { timeZone: 'Asia/Manila' }),
+      );
+      const year = manilaNow.getFullYear();
+      const month = manilaNow.getMonth() + 1;
+      const day = manilaNow.getDate();
+      const lastDay = new Date(year, month, 0).getDate();
+      const isFirstHalf = day <= 15;
+      const startDay = isFirstHalf ? 1 : 16;
+      const endDay = isFirstHalf ? 15 : lastDay;
+      const daysLeft = endDay - day;
+
+      // Only remind within the last 2 days of the active semi-monthly cutoff.
+      if (daysLeft < 0 || daysLeft > 2) return;
+
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const periodStart = `${year}-${pad(month)}-${pad(startDay)}`;
+      const periodEnd = `${year}-${pad(month)}-${pad(endDay)}`;
+      const monthName = manilaNow.toLocaleDateString('en-US', {
+        month: 'long',
+      });
+      const halfLabel = isFirstHalf ? '1–15' : `16–${lastDay}`;
+      const periodLabel = `${monthName} ${halfLabel}, ${year}`;
+      const dueText =
+        daysLeft === 0
+          ? 'today'
+          : daysLeft === 1
+            ? 'tomorrow'
+            : `in ${daysLeft} days`;
+
+      const profs = await this.db.query<{
+        id: string;
+        has_dtr: boolean;
+        has_ar: boolean;
+      }>(
+        `SELECT p.id::text AS id,
+                EXISTS (
+                  SELECT 1 FROM dtr_submissions d
+                   WHERE d.professor_id = p.id
+                     AND d.period_start = $1::date
+                     AND d.period_end = $2::date
+                ) AS has_dtr,
+                EXISTS (
+                  SELECT 1 FROM accomplishment_reports a
+                   WHERE a.user_id = p.id
+                     AND a.period_start = $1::date
+                     AND a.period_end = $2::date
+                ) AS has_ar
+           FROM user_professors p
+          WHERE NOT COALESCE(p.is_banned, FALSE)`,
+        [periodStart, periodEnd],
+      );
+
+      for (const prof of profs.rows) {
+        if (prof.has_dtr && prof.has_ar) continue;
+        const missing = [
+          !prof.has_dtr ? 'DTR' : null,
+          !prof.has_ar ? 'Accomplishment Report' : null,
+        ]
+          .filter(Boolean)
+          .join(' and ');
+
+        const alreadySent = await this.db.query<{ id: string }>(
+          `SELECT id FROM user_notifications
+            WHERE professor_id = $1
+              AND type = 'cutoff_reminder'
+              AND description LIKE $2
+            LIMIT 1`,
+          [prof.id, `%${periodLabel}%`],
+        );
+        if (alreadySent.rows.length > 0) continue;
+
+        await this.createNotificationRecord(
+          prof.id,
+          'cutoff_reminder',
+          'Submission Cutoff Reminder',
+          `Your ${missing} for ${periodLabel} is due ${dueText}. Submit before the cutoff closes.`,
+          null,
+        );
+      }
+    } finally {
+      this.cutoffRunning = false;
+    }
   }
 
   /**
