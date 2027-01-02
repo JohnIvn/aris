@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -151,9 +152,15 @@ export class MyAllocationScheduleController {
     @Req() request: AllocationRequest,
     @Query('academic_year') academic_year?: string,
     @Query('semester') semester?: string,
+    @Query('all') all?: string,
   ) {
     const professorId = this.assertProfessor(request);
-    return this.service.getMyAllocations(professorId, academic_year, semester);
+    return this.service.getMyAllocations(
+      professorId,
+      academic_year,
+      semester,
+      all === 'true' || all === '1',
+    );
   }
 
   @Get('options')
@@ -229,5 +236,53 @@ export class MyAllocationScheduleController {
         slots.push(...allocation.schedules);
       if (page >= result.pages) return slots;
     }
+  }
+}
+
+@Controller('academic-terms')
+@UseGuards(JwtCookieGuard)
+export class AcademicTermsController {
+  constructor(private readonly service: ProfessorAllocationService) {}
+
+  @Get()
+  listTerms() {
+    return this.service.listAcademicTerms();
+  }
+
+  @Put()
+  @Roles('admin')
+  @UseGuards(ProfessorAllocationAdminGuard)
+  upsertTerm(
+    @Body()
+    body: {
+      academic_year: string;
+      semester: string;
+      start_date: string;
+      end_date: string;
+    },
+    @Req() request: AllocationRequest,
+  ) {
+    return this.service.upsertAcademicTerm({
+      academic_year: body?.academic_year ?? '',
+      semester: body?.semester ?? '',
+      start_date: body?.start_date ?? '',
+      end_date: body?.end_date ?? '',
+      admin_id: request.user?.id ?? null,
+    });
+  }
+
+  @Delete()
+  @Roles('admin')
+  @UseGuards(ProfessorAllocationAdminGuard)
+  deleteTerm(
+    @Query('academic_year') academic_year?: string,
+    @Query('semester') semester?: string,
+  ) {
+    if (!academic_year || !semester) {
+      throw new BadRequestException(
+        'academic_year and semester query parameters are required.',
+      );
+    }
+    return this.service.deleteAcademicTerm(academic_year, semester);
   }
 }

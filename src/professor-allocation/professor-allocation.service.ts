@@ -673,30 +673,196 @@ export class ProfessorAllocationService implements OnModuleInit {
     professorId: string,
     academicYear?: string,
     semester?: string,
+    allTerms = false,
   ) {
     const term = detectAcademicTerm(new Date());
-    const resolvedYear = academicYear?.trim() || term.academic_year;
-    const resolvedSemester = semester?.trim() || term.semester;
-    const items: Awaited<
-      ReturnType<ProfessorAllocationService['list']>
-    >['items'] = [];
+    const resolvedYear = allTerms
+      ? undefined
+      : academicYear?.trim() || term.academic_year;
+    const resolvedSemester = allTerms
+      ? undefined
+      : semester?.trim() || term.semester;
+
+    const allTermRows = await this.listAcademicTerms();
+    const termMap = new Map(
+      allTermRows.map((t) => [`${t.academic_year}::${t.semester}`, t]),
+    );
+
+    const items: Array<
+      Record<string, unknown> & {
+        term_start_date: string | null;
+        term_end_date: string | null;
+      }
+    > = [];
+
     for (let page = 1; ; page++) {
       const result = await this.list({
         professor_id: professorId,
-        academic_year: resolvedYear,
-        semester: resolvedSemester,
+        ...(resolvedYear ? { academic_year: resolvedYear } : {}),
+        ...(resolvedSemester ? { semester: resolvedSemester } : {}),
         page: String(page),
         page_size: '100',
       });
-      items.push(...result.items);
+      for (const item of result.items) {
+        const match = termMap.get(`${item.academic_year}::${item.semester}`);
+        items.push({
+          ...item,
+          term_start_date: match?.start_date ?? null,
+          term_end_date: match?.end_date ?? null,
+        });
+      }
       if (page >= result.pages || !result.items.length) {
+        const singleTerm =
+          resolvedYear && resolvedSemester
+            ? (termMap.get(`${resolvedYear}::${resolvedSemester}`) ?? null)
+            : null;
         return {
-          academic_year: resolvedYear,
-          semester: resolvedSemester,
+          academic_year: resolvedYear ?? term.academic_year,
+          semester: resolvedSemester ?? term.semester,
+          term_start_date: singleTerm?.start_date ?? null,
+          term_end_date: singleTerm?.end_date ?? null,
           items,
         };
       }
     }
+  }
+
+  async listAcademicTerms() {
+    const res = await this.pool.query<{
+      id: string;
+      academic_year: string;
+      semester: string;
+      start_date: string;
+      end_date: string;
+      updated_at: string;
+    }>(
+      `SELECT id,
+              academic_year,
+              semester,
+              to_char(start_date, 'YYYY-MM-DD') AS start_date,
+              to_char(end_date, 'YYYY-MM-DD') AS end_date,
+              updated_at
+         FROM academic_terms
+        ORDER BY academic_year DESC,
+                 CASE semester WHEN '1st' THEN 1 WHEN '2nd' THEN 2 ELSE 3 END ASC`,
+    );
+    return res.rows;
+  }
+
+  async getAcademicTerm(academicYear: string, semester: string) {
+    const res = await this.pool.query<{
+      id: string;
+      academic_year: string;
+      semester: string;
+      start_date: string;
+      end_date: string;
+    }>(
+      `SELECT id,
+              academic_year,
+              semester,
+              to_char(start_date, 'YYYY-MM-DD') AS start_date,
+              to_char(end_date, 'YYYY-MM-DD') AS end_date
+         FROM academic_terms
+        WHERE academic_year = $1 AND semester = $2
+        LIMIT 1`,
+      [academicYear, semester],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async upsertAcademicTerm(input: {
+    academic_year: string;
+    semester: string;
+    start_date: string;
+    end_date: string;
+    admin_id?: string | null;
+  }) {
+    const academicYear = (input.academic_year ?? '').trim();
+    const semester = (input.semester ?? '').trim();
+    const startDate = (input.start_date ?? '').trim();
+    const endDate = (input.end_date ?? '').trim();
+
+    if (!/^\d{4}-\d{4}$/.test(academicYear)) {
+      throw new BadRequestException(
+        'Academic year must be in YYYY-YYYY format (e.g. 2026-2027).',
+      );
+    }
+    if (!['1st', '2nd', 'Summer'].includes(semester)) {
+      throw new BadRequestException('Semester must be 1st, 2nd, or Summer.');
+    }
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+    ) {
+      throw new BadRequestException(
+        'Start date and end date must be in YYYY-MM-DD format.',
+      );
+    }
+    if (endDate < startDate) {
+      throw new BadRequestException(
+        'End date must be on or after the start date.',
+      );
+    }
+
+    const overlap = await this.pool.query<{
+      academic_year: string;
+      semester: string;
+      start_date: string;
+      end_date: string;
+    }>(
+      `SELECT academic_year,
+              semester,
+              to_char(start_date, 'YYYY-MM-DD') AS start_date,
+              to_char(end_date, 'YYYY-MM-DD') AS end_date
+         FROM academic_terms
+        WHERE NOT (academic_year = $1 AND semester = $2)
+          AND start_date <= $4::date
+          AND end_date >= $3::date
+        LIMIT 1`,
+      [academicYear, semester, startDate, endDate],
+    );
+    if (overlap.rows.length > 0) {
+      const o = overlap.rows[0];
+      throw new BadRequestException(
+        `Dates overlap with ${o.semester} (${o.academic_year}: ${o.start_date} to ${o.end_date}).`,
+      );
+    }
+
+    const res = await this.pool.query<{
+      id: string;
+      academic_year: string;
+      semester: string;
+      start_date: string;
+      end_date: string;
+      updated_at: string;
+    }>(
+      `INSERT INTO academic_terms (academic_year, semester, start_date, end_date, updated_by)
+       VALUES ($1, $2, $3::date, $4::date, $5)
+       ON CONFLICT (academic_year, semester) DO UPDATE
+         SET start_date = EXCLUDED.start_date,
+             end_date = EXCLUDED.end_date,
+             updated_by = EXCLUDED.updated_by,
+             updated_at = NOW()
+       RETURNING id,
+                 academic_year,
+                 semester,
+                 to_char(start_date, 'YYYY-MM-DD') AS start_date,
+                 to_char(end_date, 'YYYY-MM-DD') AS end_date,
+                 updated_at`,
+      [academicYear, semester, startDate, endDate, input.admin_id ?? null],
+    );
+    return res.rows[0];
+  }
+
+  async deleteAcademicTerm(academicYear: string, semester: string) {
+    const year = academicYear.trim();
+    const sem = semester.trim();
+    const res = await this.pool.query(
+      `DELETE FROM academic_terms
+        WHERE academic_year = $1 AND semester = $2`,
+      [year, sem],
+    );
+    return { deleted: (res.rowCount ?? 0) > 0 };
   }
 
   async import(

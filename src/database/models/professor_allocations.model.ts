@@ -34,5 +34,17 @@ export async function createProfessorAllocations(client: Pool) {
       ON professor_allocations (import_batch_id);
     CREATE INDEX IF NOT EXISTS idx_professor_allocations_program_course
       ON professor_allocations (program_id, course_id);
+
+    CREATE TABLE IF NOT EXISTS academic_terms (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      academic_year TEXT NOT NULL CHECK (academic_year ~ '^[0-9]{4}-[0-9]{4}$'),
+      semester TEXT NOT NULL CHECK (semester IN ('1st', '2nd', 'Summer')),
+      start_date DATE NOT NULL,
+      end_date DATE NOT NULL CHECK (end_date >= start_date),
+      updated_by UUID REFERENCES user_admins(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT uq_academic_terms_year_sem UNIQUE (academic_year, semester)
+    );
   `);
 }
