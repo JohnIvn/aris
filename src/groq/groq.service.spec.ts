@@ -41,39 +41,40 @@ describe('Groq services', () => {
   it('parses structured typo, grammar, and inconsistency issues from Groq', async () => {
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                summary: 'Found 2 issues in the report.',
-                issues: [
-                  {
-                    type: 'typo',
-                    severity: 'error',
-                    courseId: 'course-1',
-                    field: 'topics',
-                    original: 'Discused algorithmn',
-                    suggestion: 'Discussed algorithms',
-                    reason: 'Spelling mistakes.',
-                  },
-                  {
-                    type: 'inconsistency',
-                    severity: 'warning',
-                    courseId: 'course-1',
-                    field: 'datesHeld',
-                    original: 'May 1',
-                    suggestion: 'Verify date matches the April 2026 period.',
-                    reason: 'Date falls outside the selected period.',
-                  },
-                ],
-              }),
+      json: () =>
+        Promise.resolve({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: 'Found 2 issues in the report.',
+                  issues: [
+                    {
+                      type: 'typo',
+                      severity: 'error',
+                      courseId: 'course-1',
+                      field: 'topics',
+                      original: 'Discused algorithmn',
+                      suggestion: 'Discussed algorithms',
+                      reason: 'Spelling mistakes.',
+                    },
+                    {
+                      type: 'inconsistency',
+                      severity: 'warning',
+                      courseId: 'course-1',
+                      field: 'datesHeld',
+                      original: 'May 1',
+                      suggestion: 'Verify date matches the April 2026 period.',
+                      reason: 'Date falls outside the selected period.',
+                    },
+                  ],
+                }),
+              },
             },
-          },
-        ],
-      }),
+          ],
+        }),
     });
-    global.fetch = fetchMock as unknown as typeof fetch;
+    global.fetch = fetchMock;
 
     const service = new ReportReviewService(new GroqClient());
     const result = await service.reviewAccomplishmentReport({
@@ -104,8 +105,8 @@ describe('Groq services', () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: false,
       status: 429,
-      text: async () => 'rate limited',
-    }) as unknown as typeof fetch;
+      text: () => Promise.resolve('rate limited'),
+    });
 
     const service = new ReportReviewService(new GroqClient());
     await expect(
@@ -116,22 +117,25 @@ describe('Groq services', () => {
   it('summarizes a meeting transcript using Groq', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({
-        choices: [
-          {
-            message: {
-              content: '1. Overview\nClass covered recursion.',
+      json: () =>
+        Promise.resolve({
+          choices: [
+            {
+              message: {
+                content: '1. Overview\nClass covered recursion.',
+              },
             },
-          },
-        ],
-      }),
-    }) as unknown as typeof fetch;
+          ],
+        }),
+    });
 
     const service = new MeetingSummaryService(new GroqClient());
     const result = await service.summarizeMeeting({
       course: 'CS 101',
       date: '2027-01-02',
-      transcript: [{ t: '10:00', who: 'Prof', text: 'Today we cover recursion.' }],
+      transcript: [
+        { t: '10:00', who: 'Prof', text: 'Today we cover recursion.' },
+      ],
     });
 
     expect(result.response).toContain('Class covered recursion');

@@ -80,9 +80,7 @@ export class GroqClient {
       };
       const content = data?.choices?.[0]?.message?.content?.trim();
       if (!content) {
-        throw new BadGatewayException(
-          `${context} returned an empty response.`,
-        );
+        throw new BadGatewayException(`${context} returned an empty response.`);
       }
 
       return { model, content };

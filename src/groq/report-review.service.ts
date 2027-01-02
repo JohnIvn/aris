@@ -9,12 +9,16 @@ import { GroqClient } from './groq.client';
 export type AiIssueType = 'typo' | 'grammar' | 'inconsistency';
 export type AiIssueSeverity = 'error' | 'warning';
 export type AiIssueField =
-  | 'topics'
-  | 'tasks'
-  | 'datesHeld'
-  | 'notes'
-  | 'rows'
-  | 'general';
+  'topics' | 'tasks' | 'datesHeld' | 'notes' | 'rows' | 'general';
+export type AiReviewTone = 'formal' | 'concise' | 'detailed';
+
+export interface AiReviewOptions {
+  checkTypos?: boolean;
+  checkGrammar?: boolean;
+  checkConsistency?: boolean;
+  tone?: AiReviewTone;
+  ignoredWords?: string[];
+}
 
 export interface AiReviewCourseRowInput {
   section?: string;
@@ -59,6 +63,7 @@ export interface AiReviewRequest {
   notes?: string;
   courses?: AiReviewCourseInput[];
   facultyPlan?: AiReviewFacultyPlanCourse[];
+  options?: AiReviewOptions;
 }
 
 export interface AiReviewIssue {
@@ -77,18 +82,47 @@ export interface AiReviewResponse {
   issues: AiReviewIssue[];
 }
 
-const SYSTEM_PROMPT = `You are an academic report proofreader and consistency checker for a university Accomplishment Report (AR) system.
-Analyze the provided Accomplishment Report JSON and detect:
-1. "typo": Spelling errors or obvious typographical mistakes in topics, tasks, or notes.
-2. "grammar": Grammatical errors, broken phrasing, or tense mistakes (Accomplishment Reports describe completed work, so future tense like "will discuss" when reporting past classes should be flagged).
-3. "inconsistency": Logical or data inconsistencies, such as:
-   - Dates in "datesHeld" that fall outside the stated "period" or conflict with the scheduled "days" in "rows" or the professor's official "facultyPlan" schedules.
-   - Courses, sections, units, days, or times that conflict with the professor's official "facultyPlan" (if provided).
-   - Topics or tasks that clearly contradict the course code/title or say "no class / holiday" while dates/hours are still listed.
-   - Duplicate or contradictory statements across courses or notes.
+function buildSystemPrompt(options: Required<AiReviewOptions>): string {
+  const checks: string[] = [];
+  if (options.checkTypos) {
+    checks.push(
+      '1. "typo": Spelling errors or obvious typographical mistakes in topics, tasks, or notes.',
+    );
+  }
+  if (options.checkGrammar) {
+    checks.push(
+      '2. "grammar": Grammatical errors, broken phrasing, or tense mistakes (Accomplishment Reports describe completed work, so future tense like "will discuss" when reporting past classes should be flagged).',
+    );
+  }
+  if (options.checkConsistency) {
+    checks.push(
+      '3. "inconsistency": Logical or data inconsistencies, such as:\n' +
+        '   - Dates in "datesHeld" that fall outside the stated "period" or conflict with the scheduled "days" in "rows" or the professor\'s official "facultyPlan" schedules.\n' +
+        '   - Courses, sections, units, days, or times that conflict with the professor\'s official "facultyPlan" (if provided).\n' +
+        '   - Topics or tasks that clearly contradict the course code/title or say "no class / holiday" while dates/hours are still listed.\n' +
+        '   - Duplicate or contradictory statements across courses or notes.',
+    );
+  }
+
+  const toneInstruction =
+    options.tone === 'concise'
+      ? 'Write suggestions and reasons in a crisp, concise bullet-ready style.'
+      : options.tone === 'detailed'
+        ? 'Write clear, thorough academic suggestions and helpful explanations in reasons.'
+        : 'Write suggestions in a polished, formal academic tone.';
+
+  const ignoredLine =
+    options.ignoredWords.length > 0
+      ? `- Do NOT flag any of these user-ignored terms as typos: ${options.ignoredWords.join(', ')}.\n`
+      : '';
+
+  return `You are an academic report proofreader and consistency checker for a university Accomplishment Report (AR) system.
+Analyze the provided Accomplishment Report JSON and detect ONLY the following enabled categories:
+${checks.join('\n')}
 
 Rules:
 - Do NOT flag valid university acronyms, course codes (e.g., BSIT, BSCS, CS, IT, AR, DTR, CONGRESS), or Filipino/local proper nouns as typos.
+${ignoredLine}- ${toneInstruction}
 - Return ONLY valid JSON matching this exact structure:
 {
   "summary": "One concise sentence summarizing the review.",
@@ -105,6 +139,7 @@ Rules:
   ]
 }
 If there are no issues, return {"summary": "No typos, grammatical errors, or inconsistencies detected.", "issues": []}.`;
+}
 
 const VALID_TYPES = new Set<AiIssueType>(['typo', 'grammar', 'inconsistency']);
 const VALID_FIELDS = new Set<AiIssueField>([
@@ -126,12 +161,42 @@ export class ReportReviewService {
     payload: AiReviewRequest,
   ): Promise<AiReviewResponse> {
     const courses = Array.isArray(payload?.courses) ? payload.courses : [];
-    const notes = typeof payload?.notes === 'string' ? payload.notes.trim() : '';
+    const notes =
+      typeof payload?.notes === 'string' ? payload.notes.trim() : '';
 
     if (courses.length === 0 && !notes) {
       throw new BadRequestException(
         'Provide at least one course entry or notes to review.',
       );
+    }
+
+    const rawOpts = payload?.options ?? {};
+    const normalizedOptions: Required<AiReviewOptions> = {
+      checkTypos: rawOpts.checkTypos !== false,
+      checkGrammar: rawOpts.checkGrammar !== false,
+      checkConsistency: rawOpts.checkConsistency !== false,
+      tone:
+        rawOpts.tone === 'concise' || rawOpts.tone === 'detailed'
+          ? rawOpts.tone
+          : 'formal',
+      ignoredWords: Array.isArray(rawOpts.ignoredWords)
+        ? rawOpts.ignoredWords
+            .map((w) => (typeof w === 'string' ? w.trim() : ''))
+            .filter(Boolean)
+            .slice(0, 50)
+        : [],
+    };
+
+    if (
+      !normalizedOptions.checkTypos &&
+      !normalizedOptions.checkGrammar &&
+      !normalizedOptions.checkConsistency
+    ) {
+      return {
+        model: 'disabled',
+        summary: 'All AI review checks are turned off in your preferences.',
+        issues: [],
+      };
     }
 
     const sanitizedPayload = {
@@ -183,7 +248,7 @@ export class ReportReviewService {
     };
 
     const { model, content } = await this.groqClient.chatCompletion({
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: buildSystemPrompt(normalizedOptions),
       userContent: JSON.stringify(sanitizedPayload),
       temperature: 0,
       jsonObject: true,

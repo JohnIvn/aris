@@ -7,11 +7,23 @@ export interface AiMeetingTranscriptLine {
   text?: string;
 }
 
+export type AiSummaryLength = 'brief' | 'standard' | 'detailed';
+export type AiSummaryLanguage = 'english' | 'bilingual';
+
+export interface AiMeetingSummaryOptions {
+  length?: AiSummaryLength;
+  language?: AiSummaryLanguage;
+  includeActionItems?: boolean;
+  includeDecisions?: boolean;
+  includeSpeakers?: boolean;
+}
+
 export interface AiMeetingSummaryRequest {
   course?: string;
   date?: string;
   name?: string;
   transcript?: AiMeetingTranscriptLine[];
+  options?: AiMeetingSummaryOptions;
 }
 
 export interface AiMeetingSummaryResponse {
@@ -57,14 +69,50 @@ export class MeetingSummaryService {
         ? payload.name.trim()
         : '';
 
+    const rawOpts = payload?.options ?? {};
+    const length: AiSummaryLength =
+      rawOpts.length === 'brief' || rawOpts.length === 'detailed'
+        ? rawOpts.length
+        : 'standard';
+    const language: AiSummaryLanguage =
+      rawOpts.language === 'bilingual' ? 'bilingual' : 'english';
+    const includeActionItems = rawOpts.includeActionItems !== false;
+    const includeDecisions = rawOpts.includeDecisions !== false;
+    const includeSpeakers = rawOpts.includeSpeakers !== false;
+
+    const sections: string[] = [
+      length === 'brief'
+        ? '1. A brief overview (1-2 sentences)'
+        : length === 'detailed'
+          ? '1. A thorough overview (3-5 sentences)'
+          : '1. A concise overview (2-3 sentences)',
+      length === 'brief'
+        ? '2. Top 3 key discussion points (bullet list)'
+        : '2. Key discussion points (bullet list)',
+    ];
+    if (includeDecisions) {
+      sections.push(`${sections.length + 1}. Decisions made`);
+    }
+    if (includeActionItems) {
+      sections.push(
+        `${sections.length + 1}. Action items with owners and due dates if mentioned`,
+      );
+    }
+
+    const languageNote =
+      language === 'bilingual'
+        ? 'Preserve clear English/Taglish phrasing where natural.'
+        : 'Write the summary in clear English.';
+    const speakerNote = includeSpeakers
+      ? 'Reference speaker names where helpful.'
+      : 'Focus on topics and outcomes without listing individual speaker names.';
+
     const question =
       `You are an academic assistant. Summarize the following meeting transcript ` +
       `from course "${course}"${name ? ` (${name})` : ''} held on ${date}.\n\n` +
+      `${languageNote} ${speakerNote}\n\n` +
       `Provide:\n` +
-      `1. A concise overview (2-3 sentences)\n` +
-      `2. Key discussion points (bullet list)\n` +
-      `3. Decisions made\n` +
-      `4. Action items with owners and due dates if mentioned\n\n` +
+      `${sections.join('\n')}\n\n` +
       `Transcript:\n${transcriptText.slice(0, 30_000)}`;
 
     const { model, content } = await this.groqClient.chatCompletion({
