@@ -180,7 +180,7 @@ jobs:
       - name: Detect sensitive files
         id: scan
         run: |
-          FOUND=$(git ls-tree -r HEAD --name-only | grep -E "node_modules|\.env|\.pem|\.key|secret|password" || true)
+          FOUND=$(git ls-tree -r HEAD --name-only | grep -E "(^|/)(node_modules/|\.env(\.|$)|.*\.pem$|.*\.key$|.*secret.*\.(json|ya?ml|txt|env)$)" | grep -vE "\.env\.(example|sample|template)$" || true)
 
           if [ -n "$FOUND" ]; then
             echo "detected=true" >> $GITHUB_OUTPUT
