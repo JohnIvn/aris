@@ -78,6 +78,7 @@ function formatTime(date: Date | string | null): string {
   const d = new Date(date);
   if (isNaN(d.getTime())) return String(date);
   return d.toLocaleTimeString('en-US', {
+    timeZone: 'Asia/Manila',
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
@@ -89,9 +90,54 @@ function formatDate(date: Date | string | null): string {
   const d = new Date(date);
   if (isNaN(d.getTime())) return String(date);
   return d.toLocaleDateString('en-US', {
+    timeZone: 'Asia/Manila',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
+  });
+}
+
+type StageDecisionLog = {
+  stage: string;
+  action: string;
+  actorName: string;
+  createdAt: Date;
+};
+
+function enrichStagesWithDecisions(
+  stages: any[],
+  decisions: StageDecisionLog[] | undefined,
+  submittedAt?: Date | string | null,
+) {
+  if (!decisions || decisions.length === 0) return stages;
+  const cutoffMs = submittedAt ? new Date(submittedAt).getTime() : 0;
+  const validDecisions =
+    cutoffMs && !isNaN(cutoffMs)
+      ? decisions.filter((d) => d.createdAt.getTime() >= cutoffMs - 5000)
+      : decisions;
+
+  return stages.map((stg) => {
+    const labelLower = String(stg.label || '')
+      .trim()
+      .toLowerCase();
+    const roleLower = String(stg.role_name || '')
+      .trim()
+      .toLowerCase();
+    const match = validDecisions
+      .filter((d) => {
+        const s = d.stage.trim().toLowerCase();
+        return s === labelLower || (roleLower && s === roleLower);
+      })
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+
+    if (!match) return stg;
+    return {
+      ...stg,
+      decided_at: `${formatDate(match.createdAt)} · ${formatTime(match.createdAt)}`,
+      decided_at_iso: match.createdAt.toISOString(),
+      decided_by: match.actorName,
+      decision_action: match.action,
+    };
   });
 }
 
@@ -248,6 +294,65 @@ export class AuditService {
 
       const auditLogs: AuditLogItem[] = [];
 
+      // 5. Fetch per-stage approval/disapproval decision timestamps from user_logs
+      const decisionLogsRes = await this.client.query<{
+        action_type: string;
+        created_at: Date;
+        metadata: any;
+        actor_name: string | null;
+      }>(`
+        SELECT
+          ul.action_type,
+          ul.created_at,
+          ul.metadata,
+          COALESCE(
+            NULLIF(TRIM(us.firstname || ' ' || us.lastname), ''),
+            NULLIF(TRIM(ua.firstname || ' ' || ua.lastname), ''),
+            NULLIF(TRIM(ul.role), ''),
+            'Reviewer'
+          ) AS actor_name
+        FROM user_logs ul
+        LEFT JOIN user_staffs us ON us.id = ul.user_id
+        LEFT JOIN user_admins ua ON ua.id = ul.user_id
+        WHERE ul.action_type IN ('update_report', 'update_dtr_submission')
+          AND ul.action_status = 'success'
+        ORDER BY ul.created_at ASC
+      `);
+
+      const arDecisions = new Map<string, StageDecisionLog[]>();
+      const dtrDecisions = new Map<string, StageDecisionLog[]>();
+      for (const row of decisionLogsRes.rows) {
+        const meta =
+          typeof row.metadata === 'string'
+            ? (() => {
+                try {
+                  return JSON.parse(row.metadata);
+                } catch {
+                  return {};
+                }
+              })()
+            : row.metadata || {};
+        const stage = String(meta.stage || '').trim();
+        if (!stage) continue;
+        const entry: StageDecisionLog = {
+          stage,
+          action: String(meta.action || ''),
+          actorName: row.actor_name || 'Reviewer',
+          createdAt: new Date(row.created_at),
+        };
+        if (row.action_type === 'update_report' && meta.report_id) {
+          const key = String(meta.report_id);
+          const list = arDecisions.get(key) || [];
+          list.push(entry);
+          arDecisions.set(key, list);
+        } else if (row.action_type === 'update_dtr_submission' && meta.id) {
+          const key = String(meta.id);
+          const list = dtrDecisions.get(key) || [];
+          list.push(entry);
+          dtrDecisions.set(key, list);
+        }
+      }
+
       // --- PROCESS ACCOMPLISHMENT REPORTS ---
       for (const ar of arRes.rows) {
         const entries = entriesByReport.get(ar.id) || [];
@@ -349,8 +454,13 @@ export class AuditService {
           ar.submission_reference ||
           `AR-${ar.faculty_no || '000'}-${ar.id.slice(0, 8).toUpperCase()}`;
 
-        const { stages: arStages, isPastFlow: arIsPastFlow } =
+        const { stages: rawArStages, isPastFlow: arIsPastFlow } =
           resolveItemStages(ar.workflow_snapshot, 'AR');
+        const arStages = enrichStagesWithDecisions(
+          rawArStages,
+          arDecisions.get(ar.id),
+          ar.submitted_at,
+        );
         let currentStageIndex = arStages.findIndex(
           (s) => s.stage_key === ar.approval_stage,
         );
@@ -517,8 +627,13 @@ export class AuditService {
           },
         ];
 
-        const { stages: dtrStages, isPastFlow: dtrIsPastFlow } =
+        const { stages: rawDtrStages, isPastFlow: dtrIsPastFlow } =
           resolveItemStages(first.workflow_snapshot, 'DTR');
+        const dtrStages = enrichStagesWithDecisions(
+          rawDtrStages,
+          dtrDecisions.get(submissionId),
+          first.submitted_at,
+        );
         let currentStageIndex = dtrStages.findIndex(
           (s) => s.stage_key === first.approval_stage,
         );
