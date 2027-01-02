@@ -16,11 +16,18 @@ import { SaveMeetingDto } from './dto/meetings.dto';
 import { JwtCookieGuard } from '../lib/guards/jwt.guard';
 import { CurrentUser } from '../lib/decorators/cookie-decorator';
 import type { UserSession } from '../lib/data/interfaces';
+import {
+  MeetingSummaryService,
+  type AiMeetingSummaryRequest,
+} from '../groq/meeting-summary.service';
 
 @Controller('meetings')
 @UseGuards(JwtCookieGuard)
 export class MeetingsController {
-  constructor(private readonly meetingsService: MeetingsService) {}
+  constructor(
+    private readonly meetingsService: MeetingsService,
+    private readonly meetingSummaryService: MeetingSummaryService,
+  ) {}
 
   @Get()
   async getMeetings(
@@ -56,6 +63,11 @@ export class MeetingsController {
     @Body() dto: SaveMeetingDto,
   ) {
     return this.meetingsService.saveMeeting(user, dto);
+  }
+
+  @Post('ai-summary')
+  async summarizeMeeting(@Body() body: AiMeetingSummaryRequest) {
+    return this.meetingSummaryService.summarizeMeeting(body);
   }
 
   @Patch(':id/auth-out')

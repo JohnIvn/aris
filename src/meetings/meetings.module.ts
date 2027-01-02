@@ -4,8 +4,10 @@ import {
   MeetingsController,
   ProfessorSummariesController,
 } from './meetings.controller';
+import { GroqModule } from '../groq/groq.module';
 
 @Module({
+  imports: [GroqModule],
   controllers: [MeetingsController, ProfessorSummariesController],
   providers: [MeetingsService],
 })

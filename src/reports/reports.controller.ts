@@ -34,6 +34,10 @@ import { JwtCookieGuard } from '../lib/guards/jwt.guard';
 import { Roles } from '../lib/decorators/roles.decorator';
 import { BucketFormat, ReportsBucketService } from './reports-bucket.service';
 import { ReportsDocumentPreviewService } from './reports-document-preview.service';
+import {
+  ReportReviewService,
+  type AiReviewRequest,
+} from '../groq/report-review.service';
 import { type FastifyReply, type FastifyRequest } from 'fastify';
 
 // :format is validated against BucketFormat ('ar' | 'dtr'); anything else is a 400
@@ -48,6 +52,7 @@ export class ReportsController {
     private readonly reportsService: ReportsService,
     private readonly reportsBucketService: ReportsBucketService,
     private readonly reportsDocumentPreviewService: ReportsDocumentPreviewService,
+    private readonly reportReviewService: ReportReviewService,
   ) {}
 
   @Get('mobile')
@@ -299,5 +304,12 @@ export class ReportsController {
     @Body() data: { name?: string },
   ) {
     return this.reportsBucketService.setMainFile(user, format, data.name);
+  }
+
+  @Post('ai-review')
+  @Roles('admin', 'professor', 'staff')
+  @UseGuards(JwtCookieGuard)
+  async reviewReport(@Body() body: AiReviewRequest) {
+    return this.reportReviewService.reviewAccomplishmentReport(body);
   }
 }

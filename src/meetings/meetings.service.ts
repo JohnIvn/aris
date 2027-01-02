@@ -183,12 +183,13 @@ export class MeetingsService {
           [meetingCode, professorId],
         );
         if (recentCheck.rows.length > 0) {
-          if (
-            dto.transcript &&
-            (!recentCheck.rows[0].transcript ||
-              (Array.isArray(recentCheck.rows[0].transcript) &&
-                recentCheck.rows[0].transcript.length === 0))
-          ) {
+          const existingCount = Array.isArray(recentCheck.rows[0].transcript)
+            ? recentCheck.rows[0].transcript.length
+            : 0;
+          const incomingCount = Array.isArray(dto.transcript)
+            ? dto.transcript.length
+            : 0;
+          if (incomingCount > existingCount) {
             const updateRes = await client.query(
               `UPDATE meeting_records
                   SET transcript = $1,
@@ -476,9 +477,6 @@ export class MeetingsService {
           durationFormatted = `${durationMins}m`;
         }
 
-        const wordsCount = row.word_count || Math.max(50, durationMins * 110);
-        const wordsFormatted = `${wordsCount.toLocaleString()} words`;
-
         const startStr = row.started_at ? new Date(row.started_at) : null;
         const endStr = row.ended_at ? new Date(row.ended_at) : null;
         const timeDisplay =
@@ -515,39 +513,6 @@ export class MeetingsService {
           parsedParticipants && parsedParticipants.length > 0
             ? parsedParticipants
             : [profName, 'Class Consultation'];
-
-        const overview =
-          row.overview?.trim() ||
-          (row.info
-            ? row.info
-            : `Session recorded via Google Meet under code ${row.meeting_code || 'N/A'}. Call duration: ${durationFormatted}. Transcribed and logged for Accomplishment Reporting.`);
-
-        const keyPoints =
-          Array.isArray(row.key_points) && row.key_points.length > 0
-            ? row.key_points
-            : [
-                `Google Meet session conducted under code ${row.meeting_code || 'N/A'}.`,
-                `Recorded duration: ${durationFormatted} (${wordsFormatted}).`,
-                `Course / topic: ${row.course || row.name}.`,
-              ];
-
-        const decisions =
-          Array.isArray(row.decisions) && row.decisions.length > 0
-            ? row.decisions
-            : [
-                `Consultation session logged in database for Accomplishment Report validation.`,
-              ];
-
-        const actions =
-          Array.isArray(row.action_items) && row.action_items.length > 0
-            ? row.action_items
-            : [
-                {
-                  owner: profName,
-                  task: `Review session details for ${row.name || 'meeting'}`,
-                  due: dateDisplay,
-                },
-              ];
 
         let parsedTranscript:
           { t: string; who: string; text: string }[] | null = null;
@@ -586,18 +551,56 @@ export class MeetingsService {
                       text: line.trim(),
                     };
                   })
-              : [
-                  {
-                    t: timeDisplay.split('–')[0]?.trim() || 'Start',
-                    who: profName,
-                    text: `Meeting session started. Code: ${row.meeting_code || 'N/A'}. Duration: ${durationFormatted}.`,
-                  },
-                  {
-                    t: timeDisplay.split('–')[1]?.trim() || 'End',
-                    who: 'System',
-                    text: `Call completed and logged to PostgreSQL.`,
-                  },
-                ];
+              : [];
+
+        const computedWords = transcript.reduce(
+          (sum, entry) =>
+            sum +
+            (typeof entry.text === 'string'
+              ? entry.text.split(/\s+/).filter(Boolean).length
+              : 0),
+          0,
+        );
+        const wordsCount =
+          transcript.length === 0
+            ? 0
+            : row.word_count && row.word_count > 0
+              ? row.word_count
+              : computedWords;
+        const wordsFormatted = `${wordsCount.toLocaleString()} words`;
+
+        const overview =
+          row.overview?.trim() ||
+          (row.info
+            ? row.info
+            : `Session recorded via Google Meet under code ${row.meeting_code || 'N/A'}. Call duration: ${durationFormatted}. Transcribed and logged for Accomplishment Reporting.`);
+
+        const keyPoints =
+          Array.isArray(row.key_points) && row.key_points.length > 0
+            ? row.key_points
+            : [
+                `Google Meet session conducted under code ${row.meeting_code || 'N/A'}.`,
+                `Recorded duration: ${durationFormatted} (${wordsFormatted}).`,
+                `Course / topic: ${row.course || row.name}.`,
+              ];
+
+        const decisions =
+          Array.isArray(row.decisions) && row.decisions.length > 0
+            ? row.decisions
+            : [
+                `Consultation session logged in database for Accomplishment Report validation.`,
+              ];
+
+        const actions =
+          Array.isArray(row.action_items) && row.action_items.length > 0
+            ? row.action_items
+            : [
+                {
+                  owner: profName,
+                  task: `Review session details for ${row.name || 'meeting'}`,
+                  due: dateDisplay,
+                },
+              ];
 
         return {
           id: row.id,
